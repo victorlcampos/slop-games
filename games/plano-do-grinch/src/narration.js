@@ -1,61 +1,84 @@
-// Bilingual rhyming voice narrator built on the browser's offline Web Speech API.
-// Tuned per developmental age tier (slower & warmer for 3-4yo phonological awareness).
-// Gracefully degrades to silent lip-sync timer when SpeechSynthesis is absent.
+// Studio Neural Voice Narrator (PT-BR & EN) + Grinch Character Voice Cues.
+// Decodes the embedded single-file AAC voice sprites into Web Audio AudioBuffers
+// for zero-latency playback, warm natural human storytelling (zero robotic TTS!),
+// and live AnalyserNode voice amplitude driving Grinch animation sync.
 
-export const VOICE_PROFILE = {
-  kids:   { rate: 0.86, pitch: 1.12 },
-  tweens: { rate: 0.98, pitch: 1.04 },
-  adults: { rate: 1.04, pitch: 0.96 },
+export const VOICE_SPEED = {
+  kids:   0.95, // warm, clear, slightly unhurried for 3-4yo phonological awareness
+  tweens: 1.00,
+  adults: 1.03,
 };
+
+function base64DataUrlToArrayBuffer(dataUrl) {
+  const idx = dataUrl.indexOf(',');
+  const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
 
 export function createNarrator({ i18n, sound, onSpeakingChange = () => {} }) {
   let speaking = false;
+  let lastKey = null;
   let lastText = '';
   let currentMode = 'kids';
-  let voices = [];
-  let fallbackTimer = null;
+  let activeSource = null;
+  let endTimer = null;
+  let analyser = null;
+  let fftBuf = null;
+  let voiceGain = null;
 
-  const hasSpeech = () =>
-    typeof window !== 'undefined' &&
-    typeof window.speechSynthesis !== 'undefined' &&
-    typeof window.SpeechSynthesisUtterance !== 'undefined';
+  // Decoded AudioBuffer cache per language ('pt' | 'en').
+  const buffers = {};
+  const decoding = {};
 
-  function refreshVoices() {
-    if (!hasSpeech()) return;
-    try {
-      voices = window.speechSynthesis.getVoices() || [];
-    } catch {
-      voices = [];
-    }
+  function getManifest() {
+    return (typeof window !== 'undefined' && window.__VOICE_MANIFEST) || null;
   }
 
-  if (hasSpeech()) {
-    refreshVoices();
-    try {
-      window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
-    } catch {
-      /* older Safari exposes onvoiceschanged only */
-      try { window.speechSynthesis.onvoiceschanged = refreshVoices; } catch {}
-    }
+  function getVoiceData() {
+    return (typeof window !== 'undefined' && window.__VOICE_DATA) || null;
   }
 
-  function pickVoice(lang) {
-    if (!voices.length) refreshVoices();
-    const target = lang === 'pt' ? 'pt-br' : 'en-us';
-    const prefix = lang === 'pt' ? 'pt' : 'en';
-    const scored = voices
-      .filter((v) => (v.lang || '').toLowerCase().startsWith(prefix))
-      .map((v) => {
-        const l = (v.lang || '').toLowerCase();
-        const name = (v.name || '').toLowerCase();
-        let score = 0;
-        if (l === target) score += 20;
-        if (v.localService) score += 8;
-        if (/luciana|fernanda|felipe|samantha|daniel|karen|moira|tessa|enhanced|natural|google/i.test(name)) score += 12;
-        return { v, score };
-      })
-      .sort((a, b) => b.score - a.score);
-    return scored[0]?.v || null;
+  function ensureGraph() {
+    const ctx = sound.resume();
+    if (!ctx) return null;
+    if (!voiceGain) {
+      voiceGain = ctx.createGain();
+      voiceGain.gain.value = 1.65; // crisp storybook presence over gentle background score
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
+      fftBuf = new Uint8Array(analyser.frequencyBinCount);
+      voiceGain.connect(analyser);
+      analyser.connect(sound.out());
+    }
+    return ctx;
+  }
+
+  async function loadLangBuffer(lang) {
+    if (buffers[lang]) return buffers[lang];
+    if (decoding[lang]) return decoding[lang];
+    const data = getVoiceData();
+    const src = data && data[lang];
+    if (!src) return null;
+    const ctx = ensureGraph();
+    if (!ctx) return null;
+
+    decoding[lang] = (async () => {
+      try {
+        const ab = base64DataUrlToArrayBuffer(src);
+        const decoded = await ctx.decodeAudioData(ab);
+        buffers[lang] = decoded;
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        delete decoding[lang];
+      }
+    })();
+    return decoding[lang];
   }
 
   function setSpeaking(flag) {
@@ -65,81 +88,119 @@ export function createNarrator({ i18n, sound, onSpeakingChange = () => {} }) {
   }
 
   function stop() {
-    if (fallbackTimer) {
-      clearTimeout(fallbackTimer);
-      fallbackTimer = null;
+    if (endTimer) {
+      clearTimeout(endTimer);
+      endTimer = null;
     }
-    if (hasSpeech()) {
-      try { window.speechSynthesis.cancel(); } catch {}
+    if (activeSource) {
+      try {
+        activeSource.onended = null;
+        activeSource.stop();
+        activeSource.disconnect();
+      } catch { /* already stopped */ }
+      activeSource = null;
     }
     setSpeaking(false);
   }
 
-  function speak(text, { mode = currentMode, remember = true } = {}) {
-    if (!text) return;
+  let playSeq = 0;
+
+  async function speakKey(key, { mode = currentMode, remember = true, fallbackText = '' } = {}) {
     currentMode = mode;
-    if (remember) lastText = text;
-    stop();
-
-    // Respect the shared slopkit mute toggle.
-    if (sound && !sound.on) return;
-
-    // Strip pure emoji symbols so screen readers don't read "sparkles" mid-rhyme.
-    const clean = String(text)
-      .replace(/[⭐☀️❄️🌲❤️🎁💎🔔🐾✨🧦🧸🧭🎩🔊⚖️🪵]/g, '')
-      .replace(/\n+/g, ', ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!clean) return;
-
-    const profile = VOICE_PROFILE[mode] || VOICE_PROFILE.kids;
-
-    if (!hasSpeech()) {
-      // Simulate brief expressive lip-sync window even without OS speech voices.
-      setSpeaking(true);
-      fallbackTimer = setTimeout(() => setSpeaking(false), Math.min(4500, Math.max(1200, clean.length * 42)));
-      return;
+    if (remember && key) {
+      lastKey = key;
+      lastText = fallbackText || '';
     }
+    stop();
+    if (sound && !sound.on) return false;
+
+    const manifest = getManifest();
+    const lang = i18n.lang === 'pt' ? 'pt' : 'en';
+    const cue = manifest && manifest[lang] && manifest[lang][key];
+    if (!cue) return false;
+
+    const mySeq = ++playSeq;
+    const ctx = ensureGraph();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      try { await ctx.resume(); } catch { /* ignore */ }
+    }
+
+    const buf = await loadLangBuffer(lang);
+    if (!buf || mySeq !== playSeq || (sound && !sound.on)) return false;
+
+    const [offset, dur] = cue;
+    const speed = VOICE_SPEED[mode] || 1.0;
 
     try {
-      const utter = new window.SpeechSynthesisUtterance(clean);
-      const lang = i18n.lang === 'pt' ? 'pt-BR' : 'en-US';
-      utter.lang = lang;
-      utter.rate = profile.rate;
-      utter.pitch = profile.pitch;
-      utter.volume = 0.95;
-      const voice = pickVoice(i18n.lang);
-      if (voice) utter.voice = voice;
-
-      utter.onstart = () => setSpeaking(true);
-      utter.onend = () => setSpeaking(false);
-      utter.onerror = () => setSpeaking(false);
-
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = speed;
+      src.connect(voiceGain);
+      activeSource = src;
       setSpeaking(true);
-      window.speechSynthesis.speak(utter);
 
-      // Guard against Safari/Android occasionally dropping `onend`.
-      const safetyMs = Math.max(4000, Math.round((clean.length / (11 * profile.rate)) * 1000) + 3500);
-      fallbackTimer = setTimeout(() => setSpeaking(false), safetyMs);
+      src.onended = () => {
+        if (activeSource === src) {
+          activeSource = null;
+          setSpeaking(false);
+        }
+      };
+
+      const safeDur = Math.max(0.08, Math.min(dur + 0.06, buf.duration - offset));
+      src.start(0, Math.max(0, offset), safeDur);
+
+      endTimer = setTimeout(() => {
+        if (activeSource === src) {
+          activeSource = null;
+          setSpeaking(false);
+        }
+      }, Math.ceil((safeDur / speed) * 1000) + 180);
+      return true;
     } catch {
       setSpeaking(false);
+      return false;
     }
   }
 
-  function replay() {
-    if (lastText) speak(lastText, { mode: currentMode, remember: false });
+  /** Plays a short signature Grinch vocal cue (chuckle, grumble, crunch-yum) without overwriting the active rhyme replay key. */
+  function playGrinchCue(cueKey) {
+    return speakKey(cueKey, { mode: currentMode, remember: false });
   }
 
-  function setMode(mode) {
-    currentMode = mode;
+  /** Replays the currently displayed rhyme in the active language! */
+  function replay() {
+    if (lastKey) return speakKey(lastKey, { mode: currentMode, remember: false, fallbackText: lastText });
+    return false;
+  }
+
+  /** Pre-warms the active language's neural audio buffer on first user tap so every line starts at 0 ms! */
+  function warmUp() {
+    const lang = i18n.lang === 'pt' ? 'pt' : 'en';
+    loadLangBuffer(lang);
+  }
+
+  /** Live normalized voice amplitude [0..1] for syllable-synced Grinch movement! */
+  function getAmplitude() {
+    if (!speaking || !analyser || !fftBuf) return 0;
+    analyser.getByteTimeDomainData(fftBuf);
+    let sum = 0;
+    for (let i = 0; i < fftBuf.length; i++) {
+      const v = (fftBuf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / fftBuf.length) * 4.5);
   }
 
   return {
-    speak,
+    speakKey,
+    playGrinchCue,
     replay,
     stop,
-    setMode,
+    warmUp,
+    getAmplitude,
+    setMode(m) { currentMode = m; },
     get speaking() { return speaking; },
-    get lastText() { return lastText; },
+    get lastKey() { return lastKey; },
   };
 }

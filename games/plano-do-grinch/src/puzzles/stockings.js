@@ -7,7 +7,7 @@ export const STOCKING_META = {
   Y: { id: 'Y', color: '#eab308', accent: '#fff7ed', symbol: '☀️', pattern: 'dots',    name: { en: 'Gold ☀️', pt: 'Dourada ☀️' } },
   B: { id: 'B', color: '#2563eb', accent: '#e0f2fe', symbol: '❄️', pattern: 'zigzag',  name: { en: 'Blue ❄️', pt: 'Azul ❄️' } },
   G: { id: 'G', color: '#16a34a', accent: '#fef08a', symbol: '🌲', pattern: 'plaid',   name: { en: 'Green 🌲', pt: 'Verde 🌲' } },
-  P: { id: 'P', color: '#db2777', accent: '#fce7f3', symbol: '❤️', pattern: 'spiral',  name: { en: 'Pink ❤️', pt: 'Rosa ❤️' } },
+  P: { id: 'P', color: '#7c3aed', accent: '#f3e8ff', symbol: '❤️', pattern: 'spiral',  name: { en: 'Purple ❤️', pt: 'Roxa ❤️' } },
 };
 
 export function createStockingsPuzzle(def) {

@@ -146,8 +146,8 @@ var GAMES = [
       "pt": "O Grande Plano do Grinch"
     },
     "blurb": {
-      "en": "Sneak through six whimsical 3D rooms in rhyming verse with puzzles tailored for ages 3–4, 10, and adults.",
-      "pt": "Atravesse seis salas 3D em versos rimados com puzzles criados para 3–4 anos, 10 anos e adultos."
+      "en": "Sneak through six whimsical CGI rooms in rhyming verse with puzzles tailored for ages 3–4, 10, and adults.",
+      "pt": "Atravesse seis salas CGI em versos rimados com puzzles criados para 3–4 anos, 10 anos e adultos."
     }
   },
   {

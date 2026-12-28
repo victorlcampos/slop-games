@@ -24,7 +24,6 @@ All three modes experience the full 6-chapter rhyming story (from packing the sl
 - **Buttons**: `↻ Rotate 90°`, `↩️ Undo`, `🔄 Reset`, `💡 Max's Hint`, `🔊 Hear rhyme again`, and `🇧🇷/🇺🇸` live language switch.
 - **Desktop Keyboard**: Arrow keys / `WASD` slide on ice-slider floors, `R` rotates selected polyominoes, `Z` undoes.
 
-## 3D & 60 FPS Mobile Architecture
-- Procedural Canvas2D PBR textures (directional emerald fur + bump, iced gingerbread Santa cookies, golden-swirl crimson wallpaper, polka-dot curtains, parquet wood, knitted colorblind-safe stockings) with Three.js `MeshPhysicalMaterial` velvet sheen and procedural PMREM reflections.
-- Instanced snowflakes, sparkle bursts, and low-draw-call diorama geometry paired with device-tiered DPR capping and a live 60 FPS performance guard.
-- Native portrait and landscape framing without asking players to unlock phone rotation.
+## 2.5D CGI & 60 FPS Mobile Architecture
+- Pre-rendered feature-film CGI backdrops (Mount Crumpit vista, Whoville crimson parlor, focal Christmas tree, fireplace mantel), expressive character cutouts (Grinch & Max), glossy holiday toy props, and colorblind-safe knitted stockings packed as compact WebP sprites inline inside a single self-contained offline HTML file (`renderedAssets: true` in `game.json`, zero external libraries).
+- Real-time Canvas2D cinema compositor with flickering fireplace light wash, twinkling bokeh garlands, multi-depth snowfall, golden fairy-dust drag trails, celebration confetti bursts, adaptive DPR performance guard, and native portrait + landscape framing locked at ≥ 60 FPS on mobile.

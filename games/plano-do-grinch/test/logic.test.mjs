@@ -234,34 +234,45 @@ scenario('mobile display tiering, responsive FOV, and 60 FPS performance guard b
   check(dropped && guard.dpr < 1.5, `perf guard failed to trim DPR under load (dpr=${guard.dpr})`);
 });
 
-scenario('procedural textures, 3D Grinch, Max, and all 18 3D boards build cleanly headlessly', async () => {
+scenario('pre-rendered CGI asset pack and bilingual neural voices are complete and 2.5D cinema engine draws all 18 boards headlessly', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const path = await import('node:path');
+  const { ASSET_KEYS } = await import('../src/render/assets.js');
+  const assetsDir = path.resolve(import.meta.dirname, '../assets');
+  for (const key of ASSET_KEYS) {
+    check(existsSync(path.join(assetsDir, `${key}.webp`)), `missing CGI asset ${key}.webp`);
+  }
+  for (const vFile of ['voice_pt.m4a', 'voice_en.m4a', 'voice_manifest.json']) {
+    check(existsSync(path.join(assetsDir, vFile)), `missing neural voice asset ${vFile}`);
+  }
+  const manifest = JSON.parse(readFileSync(path.join(assetsDir, 'voice_manifest.json'), 'utf8'));
+  for (const lang of ['pt', 'en']) {
+    check(manifest[lang] && Object.keys(manifest[lang]).length >= 45, `${lang} voice manifest has too few cues`);
+    for (const k of ['story.prologue.1', 'ch.1.intro', 'ch.6.win', 'story.epilogue.3', 'sfx.grinch.laugh1', 'sfx.grinch.grumble']) {
+      check(Array.isArray(manifest[lang][k]) && manifest[lang][k][1] > 0.3, `missing or empty ${lang} voice cue "${k}"`);
+    }
+  }
+
   installHeadlessDom();
-  const { createTextureBank } = await import('../src/render/textures.js');
-  const { createGrinch, createMax } = await import('../src/render/characters.js');
-  const { createRoom } = await import('../src/render/room.js');
-  const { createBoard3D } = await import('../src/render/board3d.js');
+  const { createCinemaEngine } = await import('../src/render/cinema.js');
+  const canvas = document.createElement('canvas');
+  const engine = createCinemaEngine(canvas);
 
-  const textures = createTextureBank();
-  const grinch = createGrinch(textures);
-  const max = createMax();
-  const room = createRoom(textures, TIERS[0]);
-  const board = createBoard3D(textures, room);
-
-  grinch.setMood('heartGrown');
-  grinch.setSpeaking(true);
-  grinch.setHeartSize(3);
-  grinch.update(1 / 60);
-  max.bounce(1);
-  max.update(1 / 60);
-  room.burst(0, 1, 0);
-  room.update(1 / 60);
+  engine.grinch.setMood('heartGrown');
+  engine.grinch.setSpeaking(true);
+  engine.grinch.setHeartSize(3);
+  engine.max.bounce(1);
+  engine.room.burst(0, 1, 0);
+  engine.setSceneMode('menu');
+  engine.renderFrame(1 / 60);
 
   for (const ch of CHAPTERS) {
     for (const mode of ['kids', 'tweens', 'adults']) {
       const p = createPuzzle(ch.index, mode);
-      board.mount(p, mode);
-      board.update(1 / 60);
-      check(board.interactables.length > 0, `3D board for ch${ch.id} (${mode}) registered 0 clickable hitboxes`);
+      engine.setSceneMode(ch.roomTheme);
+      engine.board.mount(p, mode);
+      engine.renderFrame(1 / 60);
+      check(engine.board.interactables.length > 0, `2.5D board for ch${ch.id} (${mode}) registered 0 clickable hitboxes`);
     }
   }
 });

@@ -8,7 +8,7 @@ import { createAudio } from './audio.js';
 import { createNarrator } from './narration.js';
 import { CHAPTERS, createPuzzle, getChapter } from './puzzles/catalog.js';
 import { STOCKING_META } from './puzzles/stockings.js';
-import { createEngine } from './render/engine.js';
+import { createCinemaEngine } from './render/cinema.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,18 +24,7 @@ const applyTitle = () => {
 };
 applyTitle();
 
-// WebGL availability check.
 const canvas = $('canvas');
-try {
-  const probe = document.createElement('canvas');
-  const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-  if (!gl) throw new Error('WebGL unavailable');
-} catch {
-  $('boot-err').hidden = false;
-  $('boot-err-msg').textContent = t('boot.noWebGL');
-  $('boot-err-hint').textContent = t('boot.noWebGLHint');
-  throw new Error('WebGL unavailable');
-}
 
 const vault = createProgressStore(i18n);
 let save = vault.load();
@@ -46,12 +35,24 @@ const narrator = createNarrator({
   i18n,
   sound: audio.sound,
   onSpeakingChange(isSpeaking) {
+    audio.setDucking(isSpeaking);
     if (engine) engine.grinch.setSpeaking(isSpeaking);
     $('btn-replay-voice').classList.toggle('speaking', isSpeaking);
     const modalSpeak = document.querySelector('[data-modal-speak]');
     if (modalSpeak) modalSpeak.classList.toggle('speaking', isSpeaking);
   },
 });
+
+// Feed real-time voice amplitude into the CGI Grinch so he bounces to every syllable & chuckle!
+function syncVoiceEnergy() {
+  if (engine && narrator.speaking) {
+    engine.grinch.setVoiceEnergy(narrator.getAmplitude());
+  } else if (engine) {
+    engine.grinch.setVoiceEnergy(0);
+  }
+  requestAnimationFrame(syncVoiceEnergy);
+}
+requestAnimationFrame(syncVoiceEnergy);
 
 // ---- App State
 const app = {
@@ -68,8 +69,11 @@ const app = {
   nudgeIdx: 0,
 };
 
+const SVG_SPEAKER_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9 9 0 0 1 0 13"/></svg>';
+const SVG_SPEAKER_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+
 function updateSoundIcon() {
-  $('btn-sound').textContent = audio.sound.on ? '🔊' : '🔇';
+  $('btn-sound').innerHTML = audio.sound.on ? SVG_SPEAKER_ON : SVG_SPEAKER_OFF;
 }
 updateSoundIcon();
 
@@ -81,12 +85,14 @@ function updateMenuStars() {
 }
 updateMenuStars();
 
-function setRhymeBar(key, values = null, { speak = false } = {}) {
+function setRhymeBar(key, values = null, { speak = false, voiceKey = null } = {}) {
   app.currentRhymeKey = key;
   app.currentRhymeValues = values;
   const text = key ? t(key, values) : '';
   $('rhyme-text').textContent = text;
-  if (speak && text) narrator.speak(text, { mode: app.mode });
+  if (speak && (voiceKey || key)) {
+    narrator.speakKey(voiceKey || key, { mode: app.mode, fallbackText: text });
+  }
 }
 
 function nextCheer() {
@@ -300,22 +306,25 @@ function showStoryCard({ kicker, title, verseKey, dots = null, stars = 0, extra 
   const actionsEl = $('story-actions');
   actionsEl.innerHTML = '';
 
-  // Giant replay-voice button right inside every story card!
+  // Giant pixel-centered SVG replay-voice button right inside every story card!
   const listenBtn = document.createElement('button');
   listenBtn.type = 'button';
   listenBtn.className = 'icon-btn gold';
   listenBtn.dataset.modalSpeak = '1';
-  listenBtn.textContent = '🔊';
+  listenBtn.innerHTML = SVG_SPEAKER_ON;
   listenBtn.title = t('hud.listen');
   listenBtn.setAttribute('aria-label', t('hud.listen'));
   if (app.mode === 'kids') {
+    listenBtn.style.width = '68px';
+    listenBtn.style.height = '68px';
     listenBtn.style.minWidth = '68px';
     listenBtn.style.minHeight = '68px';
-    listenBtn.style.fontSize = '1.8rem';
+    const svg = listenBtn.querySelector('svg');
+    if (svg) { svg.style.width = '32px'; svg.style.height = '32px'; }
   }
   listenBtn.addEventListener('click', () => {
     audio.unlock();
-    narrator.speak(t(verseKey), { mode: app.mode });
+    narrator.speakKey(verseKey, { mode: app.mode, fallbackText: t(verseKey) });
   });
   actionsEl.appendChild(listenBtn);
 
@@ -331,8 +340,8 @@ function showStoryCard({ kicker, title, verseKey, dots = null, stars = 0, extra 
     actionsEl.appendChild(b);
   }
 
-  if (speak && verseText) {
-    narrator.speak(verseText, { mode: app.mode });
+  if (speak && verseKey) {
+    narrator.speakKey(verseKey, { mode: app.mode, fallbackText: verseText });
   }
 }
 
@@ -374,6 +383,7 @@ function showMenu() {
 
 function startMode(mode) {
   audio.unlock();
+  narrator.warmUp();
   audio.startMusic();
   audio.playSnap();
   app.mode = mode;
@@ -510,6 +520,9 @@ function enterGameplay() {
     app.currentRhymeKey = `ch.${ch.id}.intro`;
     app.currentRhymeValues = null;
     $('rhyme-text').textContent = shortLine(`ch.${ch.id}.intro`);
+    // Play a cheeky Grinch chuckle or grumble as he sneaks into the room!
+    const roomCues = ['sfx.grinch.laugh1', 'sfx.grinch.yum', 'sfx.grinch.grumble', 'sfx.grinch.laugh2', 'sfx.grinch.laugh1', 'sfx.grinch.laugh2'];
+    narrator.playGrinchCue(roomCues[app.chapterIndex % roomCues.length]);
   }
   renderDock();
   armKidsScaffold();
@@ -656,13 +669,16 @@ function performSlide(dir) {
     return;
   }
   engine.board.highlightHint(null);
+  engine.board.addSlideTrail(res.path);
   audio.playSlide();
   if (res.newlyPopped.length) audio.playCreak();
   if (res.newlyCollected.length) {
     audio.playCrunch();
     engine.grinch.setMood('happy', 1.1);
     engine.room.pulseSack(0xffdf4d);
-    setRhymeBar(nextCheer(), null, { speak: false });
+    const cheerKey = nextCheer();
+    setRhymeBar(cheerKey, null, { speak: false });
+    narrator.playGrinchCue(app.chapterIndex === 1 ? 'sfx.grinch.yum' : cheerKey);
   }
   engine.board.syncVisuals();
   renderDock();
@@ -842,7 +858,10 @@ function handleInteract(ev) {
         engine.room.pulseSack();
         engine.grinch.setMood('happy', 1.0);
         if (res.roundCleared && res.nextColor) {
-          setRhymeBar('kids.colorPrompt', { color: t(`color.${res.nextColor}`) }, { speak: true });
+          setRhymeBar('kids.colorPrompt', { color: t(`color.${res.nextColor}`) }, {
+            speak: true,
+            voiceKey: `kids.color.${res.nextColor}`,
+          });
         } else if (!res.won) {
           setRhymeBar(nextCheer(), null, { speak: true });
         }
@@ -909,8 +928,8 @@ function onMatchSuccess(obj, won) {
   else handleWin();
 }
 
-// ---- Boot the 3D Engine
-engine = createEngine(canvas, {
+// ---- Boot the 60 FPS 2.5D CGI Cinema Engine
+engine = createCinemaEngine(canvas, {
   onInteract: handleInteract,
   onSwipe: (dir) => performSlide(dir),
 });
@@ -930,8 +949,13 @@ $('btn-sound').addEventListener('click', () => {
 
 $('btn-replay-voice').addEventListener('click', () => {
   audio.unlock();
+  narrator.warmUp();
   if (app.currentRhymeKey) {
-    narrator.speak(t(app.currentRhymeKey, app.currentRhymeValues), { mode: app.mode });
+    let vKey = app.currentRhymeKey;
+    if (vKey === 'kids.colorPrompt' && app.puzzle && app.puzzle.currentColor) {
+      vKey = `kids.color.${app.puzzle.currentColor()}`;
+    }
+    narrator.speakKey(vKey, { mode: app.mode, fallbackText: t(app.currentRhymeKey, app.currentRhymeValues) });
   } else {
     narrator.replay();
   }

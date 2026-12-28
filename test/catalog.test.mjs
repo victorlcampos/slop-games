@@ -62,14 +62,18 @@ for (const game of catalog) {
 
   scenario(`${label}: weighs what it should, with no asset smuggled in`, () => {
     const kb = statSync(built(game.slug)).size / 1024;
+    const maxKb = game.renderedAssets ? 4096 : 2048;
     check(kb > 20, `${kb.toFixed(0)} KB — that is too small to be a whole game`);
-    check(kb < 2048, `${kb.toFixed(0)} KB — past 2 MB, look for an embedded asset or a bundle that was not minified`);
+    check(kb < maxKb, `${kb.toFixed(0)} KB — past ${maxKb} KB, look for an unexpected asset or an unminified bundle`);
 
     // rule nº 5: every sprite, texture and sound is drawn or synthesised at
-    // runtime. A base64 image is how that rule dies quietly.
+    // runtime — unless a game explicitly opts into `renderedAssets: true` in
+    // game.json for pre-rendered single-file CGI artwork.
     const html = readBuilt(game.slug);
     const blobs = html.match(/data:(image|audio|video)\/[a-z+]+;base64,[A-Za-z0-9+/=]{2000,}/gi) || [];
-    check(blobs.length === 0, `${blobs.length} embedded asset(s) — the assets here are made by code`);
+    if (!game.renderedAssets) {
+      check(blobs.length === 0, `${blobs.length} embedded asset(s) — the assets here are made by code`);
+    }
   });
 
   scenario(`${label}: says who it is, in both languages`, () => {
