@@ -864,6 +864,23 @@ function handleInteract(ev) {
     return;
   }
 
+  // Tapping the glowing Magic Sack in Cap 3 Kids replays the target color & highlights a matching bulb!
+  if (ev.kind === 'tapSack' && app.puzzle && app.puzzle.state.family === 'lights' && app.puzzle.state.kind === 'colorSort') {
+    const col = app.puzzle.currentColor();
+    engine.room.pulseSack();
+    engine.room.burst(ev.cx, ev.cy, 0, { count: 20, spread: 150 });
+    audio.playRotate();
+    const hint = app.puzzle.getHint();
+    if (hint) engine.board.highlightHint(hint);
+    if (col) {
+      setRhymeBar('kids.colorPrompt', { color: t(`color.${col}`) }, {
+        speak: true,
+        voiceKey: `kids.color.${col}`,
+      });
+    }
+    return;
+  }
+
   // ---- Family 3A: Tree of Lights
   if (st.family === 'lights' && ev.kind === 'bulb') {
     const res = app.puzzle.tapBulb(ev.index);

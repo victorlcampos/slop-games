@@ -223,8 +223,8 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     p.color = Math.random() > 0.35 ? '#fde047' : '#fff9d6';
   }
 
-  function addFlight(imgKey, sx, sy, ex, ey, size = 78) {
-    flights.push({ imgKey, sx, sy, ex, ey, t: 0, dur: 0.42, size });
+  function addFlight(imgKey, sx, sy, ex, ey, size = 78, orbColor = null) {
+    flights.push({ imgKey, sx, sy, ex, ey, t: 0, dur: 0.42, size, orbColor });
   }
 
   function resize(force = false) {
@@ -660,10 +660,11 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       drawParlorGlowAndBokeh(st, false);
 
       const floorY = st.portrait ? H - st.bottomReserve - 4 : H - 72;
-      const charH = st.portrait ? Math.min(156, H * 0.185) : Math.min(185, H * 0.44);
+      const charH = st.portrait ? Math.min(156, H * 0.185) : Math.min(188, H * 0.34);
       const peekBob = Math.sin(clock * 2.2) * 8; // Grinch ducks down & peeks up playfully behind gifts!
-      const gx = (st.portrait ? W * 0.17 : W * 0.14) + baseSwayX * 0.35;
-      const mx = (st.portrait ? W * 0.84 : W * 0.86) + Math.sin(clock * 1.9) * 5;
+      const treeSpread = Math.min(W * 0.34, H * 0.42);
+      const gx = (st.portrait ? W * 0.17 : Math.max(charH * 0.68, W * 0.5 - treeSpread)) + baseSwayX * 0.35;
+      const mx = (st.portrait ? W * 0.84 : Math.min(W - charH * 0.55, W * 0.5 + treeSpread)) + Math.sin(clock * 1.9) * 5;
 
       drawSoftShadow(gx, floorY + 2, charH * 0.58, 15, '22, 8, 2', 0.52);
       drawSoftShadow(mx, floorY + 2, charH * 0.42, 12, '22, 8, 2', 0.48);
@@ -1831,6 +1832,122 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     if (pz.snap.max) drawActorToken('max', pz.snap.max);
   }
 
+  /** Draws the glowing plush velvet Magic Santa Sack for Cap 3 Kids (colorSort)! */
+  function drawGlowingMagicSack(sx, sy, sz, colorKey, remaining, totalInRound) {
+    const pal = BULB_PALETTE[colorKey] || BULB_PALETTE.gold;
+    const symMap = { red: '★', gold: '☀', blue: '❄' };
+    const sym = symMap[colorKey] || '★';
+    const bounce = 1 + sackPulse * 0.22 + Math.sin(clock * 3.8) * 0.035;
+    const sway = Math.sin(clock * 2.1) * 0.055;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(sway);
+    ctx.scale(bounce, 2 - bounce * 0.96);
+
+    // 1. Radiant pulsing aura in the EXACT target color so 3-4yo immediately see the target!
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const haloR = sz * (1.28 + Math.sin(clock * 5.2) * 0.12);
+    const halo = ctx.createRadialGradient(0, 6, sz * 0.15, 0, 6, haloR);
+    halo.addColorStop(0, pal.glow);
+    halo.addColorStop(0.55, pal.glow.replace(/0\.\d+\)/, '0.32)'));
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 6, haloR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Gathered ruffled plush crimson velvet sack neck at top
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 4, 4, 0.55)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 7;
+
+    const neckG = ctx.createLinearGradient(-sz * 0.35, -sz * 0.72, sz * 0.35, -sz * 0.35);
+    neckG.addColorStop(0, '#dc2626');
+    neckG.addColorStop(0.5, '#991b1b');
+    neckG.addColorStop(1, '#7f1d1d');
+    ctx.fillStyle = neckG;
+    ctx.beginPath();
+    ctx.moveTo(-sz * 0.24, -sz * 0.38);
+    ctx.quadraticCurveTo(-sz * 0.42, -sz * 0.66, -sz * 0.16, -sz * 0.72);
+    ctx.quadraticCurveTo(0, -sz * 0.62, sz * 0.16, -sz * 0.72);
+    ctx.quadraticCurveTo(sz * 0.42, -sz * 0.66, sz * 0.24, -sz * 0.38);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Plump 3D-shaded crimson velvet sack belly glowing warmly with target color rim light!
+    const bellyG = ctx.createRadialGradient(-sz * 0.18, -sz * 0.06, sz * 0.08, 0, sz * 0.1, sz * 0.68);
+    bellyG.addColorStop(0, '#ef4444');
+    bellyG.addColorStop(0.55, '#b91c1c');
+    bellyG.addColorStop(1, '#580a10');
+    ctx.fillStyle = bellyG;
+    ctx.beginPath();
+    ctx.moveTo(-sz * 0.25, -sz * 0.38);
+    ctx.bezierCurveTo(-sz * 0.66, -sz * 0.16, -sz * 0.64, sz * 0.54, 0, sz * 0.58);
+    ctx.bezierCurveTo(sz * 0.64, sz * 0.54, sz * 0.66, -sz * 0.16, sz * 0.25, -sz * 0.38);
+    ctx.closePath();
+    ctx.fill();
+
+    // Illuminated colored magic outline around the sack!
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = pal.lit;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // 4. Gleaming golden drawstring rope + bow tied at the sack neck!
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-sz * 0.27, -sz * 0.37);
+    ctx.quadraticCurveTo(0, -sz * 0.3, sz * 0.27, -sz * 0.37);
+    ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(0, -sz * 0.34, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 5. Big glowing target-color crystal emblem shining right on the front of the sack!
+    const br = sz * 0.31;
+    const orbG = ctx.createRadialGradient(-br * 0.28, sz * 0.08 - br * 0.28, br * 0.1, 0, sz * 0.08, br);
+    orbG.addColorStop(0, '#ffffff');
+    orbG.addColorStop(0.38, pal.lit);
+    orbG.addColorStop(1, '#201008');
+    ctx.fillStyle = orbG;
+    ctx.beginPath();
+    ctx.arc(0, sz * 0.08, br, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff9d6';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    drawVectorSymbol(0, sz * 0.08, br * 0.92, sym);
+
+    // 6. Small glowing pips under the emblem showing how many bulbs of this color remain!
+    const collectedInRound = Math.max(0, totalInRound - remaining);
+    for (let i = 0; i < totalInRound; i++) {
+      const px = (i - (totalInRound - 1) / 2) * 14;
+      const py = sz * 0.45;
+      ctx.fillStyle = i < collectedInRound ? pal.lit : 'rgba(255, 255, 255, 0.28)';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 248, 220, 0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    hitZones.push({
+      x: sx - sz * 0.72, y: sy - sz * 0.8, w: sz * 1.44, h: sz * 1.5,
+      kind: 'tapSack', cx: sx, cy: sy,
+    });
+  }
+
   // ---- 3. Cap 3: Glowing Glass Bulbs & Golden Circuit Wires on the CGI Christmas Tree!
   function drawLightsTree(st, pz) {
     const def = pz.def;
@@ -1842,6 +1959,26 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     const scaleY = (areaBot - areaTop) * 0.3;
 
     const bulbPos = (b) => ({ x: cx + b.x * scaleX, y: cy - b.y * scaleY });
+
+    // In Cap 3 Kids (colorSort), draw the GLOWING MAGIC SANTA SACK right beside the tree!
+    const isKids = def.kind === 'colorSort';
+    let sackPos = null;
+    if (isKids && activePuzzle && activePuzzle.currentColor) {
+      const targetColor = activePuzzle.currentColor();
+      if (targetColor) {
+        const sackSz = st.portrait ? Math.min(58, W * 0.145) : Math.min(72, H * 0.13);
+        const sx = st.portrait
+          ? W - sackSz * 1.15
+          : Math.min(W - sackSz * 1.35, cx + scaleX * 1.48);
+        const sy = st.portrait
+          ? areaTop + sackSz * 1.05
+          : areaTop + sackSz * 1.35;
+        sackPos = { x: sx, y: sy };
+        const totalInRound = def.bulbs.filter((b) => b.color === targetColor).length;
+        const remaining = def.bulbs.filter((b, i) => b.color === targetColor && !pz.off.has(i)).length;
+        drawGlowingMagicSack(sx, sy, sackSz, targetColor, remaining, totalInRound);
+      }
+    }
 
     // Golden braided circuit wires!
     const masterSet = new Set((def.masterEdges || []).map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`));
@@ -1865,7 +2002,6 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       ctx.restore();
     }
 
-    const isKids = def.kind === 'colorSort';
     const r = isKids ? 28 : (def.bulbs.length > 8 ? 22 : 26);
 
     def.bulbs.forEach((b, idx) => {
@@ -1910,19 +2046,26 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       ctx.lineWidth = lit ? 2.6 : 1.5;
       ctx.stroke();
 
-      // Colorblind-safe symbol badge
+      // Crisp centered colorblind-safe vector symbol badge on every glass bulb!
       if (lit || !isKids) {
-        ctx.fillStyle = lit ? '#18100a' : 'rgba(255,255,255,0.45)';
-        ctx.font = `bold ${Math.round(r * 0.85)}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(b.symbol, bx, by + 1);
+        ctx.save();
+        if (!lit) ctx.globalAlpha = 0.42;
+        if (!drawVectorSymbol(bx, by, r * 0.82, b.symbol)) {
+          ctx.fillStyle = lit ? '#18100a' : 'rgba(255,255,255,0.45)';
+          ctx.font = `bold ${Math.round(r * 0.85)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(b.symbol, bx, by + 1);
+        }
+        ctx.restore();
       }
 
       const hitR = r * (isKids ? 1.55 : 1.3);
       hitZones.push({
         x: bx - hitR, y: by - hitR, w: hitR * 2, h: hitR * 2,
         kind: 'bulb', index: idx, cx: bx, cy: by,
+        orbColor: pal.lit,
+        targetPos: sackPos,
       });
     });
   }
@@ -2033,10 +2176,25 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       const x = f.sx + (f.ex - f.sx) * ease;
       const y = f.sy + (f.ey - f.sy) * ease - Math.sin(u * Math.PI) * 95;
       trailSpark(x, y);
-      drawSpriteFit(ctx, assets.get(f.imgKey), x, y, f.size, f.size, {
-        scale: 1 - u * 0.45,
-        rot: u * 0.6,
-      });
+      if (f.orbColor) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const rad = Math.max(8, f.size * (0.45 - u * 0.15));
+        const g = ctx.createRadialGradient(x, y, 2, x, y, rad * 1.9);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.4, f.orbColor);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, rad * 1.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        drawSpriteFit(ctx, assets.get(f.imgKey), x, y, f.size, f.size, {
+          scale: 1 - u * 0.45,
+          rot: u * 0.6,
+        });
+      }
       if (u >= 1) flights.splice(i, 1);
     }
 
@@ -2172,7 +2330,7 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
         : hit.kind === 'bulb' ? `bulb:${hit.index}`
         : hit.kind === 'stockingSlot' ? `st:${hit.index}`
         : hit.id;
-      onInteract({ ...hit, object: { id: objId, cx: hit.cx, cy: hit.cy, imgKey: hit.imgKey } });
+      onInteract({ ...hit, object: { id: objId, cx: hit.cx, cy: hit.cy, imgKey: hit.imgKey, orbColor: hit.orbColor, targetPos: hit.targetPos } });
     }
   });
 
@@ -2360,9 +2518,13 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     triggerBurstOnObject(obj, color = null) {
       const cx = obj && obj.cx !== undefined ? obj.cx : W * 0.5;
       const cy = obj && obj.cy !== undefined ? obj.cy : H * 0.55;
+      const destX = obj && obj.targetPos ? obj.targetPos.x : W * 0.84;
+      const destY = obj && obj.targetPos ? obj.targetPos.y : H * 0.36;
       burst(cx, cy, { count: 26, color: typeof color === 'number' ? `#${color.toString(16).padStart(6, '0')}` : color });
-      if (obj && obj.imgKey) {
-        addFlight(obj.imgKey, cx, cy, W * 0.84, H * 0.36, 76);
+      if (obj && obj.orbColor) {
+        addFlight(null, cx, cy, destX, destY, 34, obj.orbColor);
+      } else if (obj && obj.imgKey) {
+        addFlight(obj.imgKey, cx, cy, destX, destY, 76);
       }
     },
     addSlideTrail(path) {
