@@ -504,8 +504,9 @@ function enterGameplay() {
 
   $('rhyme-bar').hidden = false;
   $('btn-hint').hidden = false;
-  engine.grinch.setHoldingCookie(false);
-  engine.grinch.setMood('scheming');
+  engine.grinch.setHoldingCookie(app.chapterIndex === 1);
+  engine.grinch.setMood(app.chapterIndex === 5 ? 'happy' : 'scheming');
+  engine.max.bounce(0.9);
 
   // Keep bottom rhyme ribbon sleek (1-2 lines) during gameplay so the 3D board & dock shine!
   // Tapping the 🔊 button replays the full chapter rhyme aloud anytime!
@@ -670,11 +671,13 @@ function performSlide(dir) {
   }
   engine.board.highlightHint(null);
   engine.board.addSlideTrail(res.path);
+  engine.grinch.react('slide', dir);
   audio.playSlide();
   if (res.newlyPopped.length) audio.playCreak();
   if (res.newlyCollected.length) {
     audio.playCrunch();
     engine.grinch.setMood('happy', 1.1);
+    engine.max.bounce(1.15);
     engine.room.pulseSack(0xffdf4d);
     const cheerKey = nextCheer();
     setRhymeBar(cheerKey, null, { speak: false });
@@ -687,6 +690,22 @@ function performSlide(dir) {
 
 function handleInteract(ev) {
   audio.unlock();
+
+  // Direct playful tap on Grinch or Max works in ANY room (and even on the menu)!
+  if (ev.kind === 'tapGrinch') {
+    engine.grinch.react('tap');
+    engine.room.burst(ev.cx, ev.cy, 0, { count: 20, spread: 160 });
+    const tapCues = ['sfx.grinch.laugh1', 'sfx.grinch.yum', 'sfx.grinch.laugh2', 'sfx.grinch.grumble'];
+    narrator.playGrinchCue(tapCues[app.cheerIdx++ % tapCues.length]);
+    return;
+  }
+  if (ev.kind === 'tapMax') {
+    engine.max.bounce(1.5);
+    audio.playBark();
+    engine.room.burst(ev.cx, ev.cy, 0, { count: 18, spread: 150 });
+    return;
+  }
+
   if (app.phase !== 'playing' || !app.puzzle) return;
 
   const st = app.puzzle.state;
@@ -852,6 +871,8 @@ function handleInteract(ev) {
       app.wrongStreak = 0;
       audio.playBulb(st.kind === 'lightsOut' ? app.puzzle.isLit(ev.index) : false);
       engine.board.triggerBurstOnObject(ev.object, 0xffdf4d);
+      engine.grinch.react('cheer');
+      if (st.kind === 'lightsOut' && !app.puzzle.isLit(ev.index)) engine.max.bounce(0.8);
       engine.board.syncVisuals();
       renderDock();
       if (st.kind === 'colorSort') {
@@ -904,10 +925,19 @@ function handleInteract(ev) {
     }
 
     if (st.kind === 'deduction' && ev.kind === 'stockingHook') {
+      const prevOk = st.clueStatus ? st.clueStatus.filter(Boolean).length : 0;
       const res = app.puzzle.tapHook(ev.index);
       if (res.ok) {
-        if (res.swapped) audio.playSwap();
-        else audio.playRotate();
+        if (res.swapped) {
+          audio.playSwap();
+          const newOk = st.clueStatus ? st.clueStatus.filter(Boolean).length : 0;
+          if (newOk > prevOk) {
+            engine.grinch.react('cheer');
+            engine.max.bounce(1.1);
+          }
+        } else {
+          audio.playRotate();
+        }
         engine.board.syncVisuals();
         renderDock();
         if (res.won) handleWin();

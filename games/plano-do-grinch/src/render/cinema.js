@@ -131,7 +131,7 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
   let clock = 0;
   let sceneMode = 'menu'; // 'menu' | 'prologue' | 'epilogue' | 'cave' | 'kitchen' | 'tree' | 'fireplace' | 'presents' | 'banquet'
 
-  // ---- Character Animation State
+  // ---- Character Living Animation & Spring-Physics State
   const grinchState = {
     mood: 'scheming',
     speaking: false,
@@ -142,15 +142,31 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     cheerPulse: 0,
     lookX: 0,
     lookY: 0,
+    smoothLookX: 0,
+    smoothLookY: 0,
+    hopY: 0,
+    hopVy: 0,
+    squash: 0,
+    shakeT: 0,
+    impulseX: 0,
+    impulseRot: 0,
+    patrolX: 0.24,
   };
   const maxState = {
     excited: 0,
+    hopY: 0,
+    hopVy: 0,
+    squash: 0,
+    idleHopTimer: 2.4,
+    impulseX: 0,
+    patrolX: 0.78,
   };
 
   // ---- Puzzle & Interactive Animation State
   let activePuzzle = null;
   let activeMode = 'kids';
   let hitZones = []; // [{ x, y, w, h, kind, ... }]
+  let charZones = []; // tappable character regions (lower priority than puzzle pieces)
   let activeHint = null;
   let wobbles = new Map(); // id -> { t }
   let flights = []; // [{ imgKey, sx, sy, ex, ey, t, dur, size }]
@@ -292,21 +308,257 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     ctx.restore();
   }
 
-  /** Draws the cozy room backdrop + grounded 2-layer integrated Grinch & Max! */
+  /** Helper: floating cozy warm aroma / bakery steam wisps rising softly. */
+  function drawSteamWisps(cx, baseY, count = 3, color = '255, 244, 214') {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < count; i++) {
+      const phase = (clock * 0.55 + i * (1 / count)) % 1;
+      const y = baseY - phase * 58;
+      const x = cx + (i - (count - 1) * 0.5) * 18 + Math.sin(phase * Math.PI * 2.5 + i * 1.4) * 9;
+      const alpha = Math.sin(phase * Math.PI) * 0.42;
+      ctx.strokeStyle = `rgba(${color}, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 3.2 - phase * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y + 10);
+      ctx.quadraticCurveTo(x + 7, y, x - 3, y - 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Helper: charming cartoon puppy tail-wag motion arcs beside Max! */
+  function drawWagArcs(x, y, scale = 1, active = false) {
+    const speed = active ? 16 : 8.5;
+    const pulse = 0.45 + 0.55 * Math.sin(clock * speed);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 232, 145, ${(active ? 0.78 : 0.42) * pulse})`;
+    ctx.lineWidth = active ? 2.8 : 2.1;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      const r = (10 + i * 7) * scale;
+      const wagOff = Math.sin(clock * speed + i * 0.5) * 0.25;
+      ctx.beginPath();
+      ctx.arc(x, y, r, -0.75 + wagOff, 0.35 + wagOff);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Helper: floating sneaky golden musical notes when Grinch plots in Room 1. */
+  function drawSneakyNotes(cx, cy) {
+    const notes = ['♪', '♫'];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 2; i++) {
+      const p = (clock * 0.38 + i * 0.5) % 1;
+      const nx = cx + (i === 0 ? -10 : 12) + Math.sin(p * Math.PI * 2 + i) * 10;
+      const ny = cy - p * 46;
+      const a = Math.sin(p * Math.PI) * 0.78;
+      ctx.fillStyle = `rgba(253, 224, 71, ${a.toFixed(3)})`;
+      ctx.font = `900 ${Math.round(14 + (1 - p) * 5)}px system-ui, sans-serif`;
+      ctx.fillText(notes[i], nx, ny);
+    }
+    ctx.restore();
+  }
+
+  /** Helper: glowing animated multi-color fairy light strand draped over Grinch in Room 3! */
+  function drawGrinchFairyLights(gx, baseY, dw, dh) {
+    let litRatio = 1;
+    if (activePuzzle && activePuzzle.state && activePuzzle.state.family === 'lights') {
+      const pz = activePuzzle.state;
+      const total = Math.max(1, pz.def.bulbs.length);
+      let litCount = 0;
+      for (let i = 0; i < total; i++) {
+        const isLit = pz.def.kind === 'colorSort' ? !pz.off.has(i) : activePuzzle.isLit(i);
+        if (isLit) litCount++;
+      }
+      litRatio = litCount / total;
+    }
+
+    const yCord = baseY - dh * 0.56;
+    const x0 = gx - dw * 0.46;
+    const x1 = gx + dw * 0.46;
+    ctx.save();
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x0, yCord - 10);
+    ctx.quadraticCurveTo(gx, yCord + 16, x1, yCord - 6);
+    ctx.stroke();
+
+    const colors = ['#ff4b4b', '#ffd83b', '#38c7ff', '#32e66b', '#ff5eb8'];
+    for (let i = 0; i < 5; i++) {
+      const u = (i + 0.5) / 5;
+      const inv = 1 - u;
+      const bx = inv * inv * x0 + 2 * inv * u * gx + u * u * x1;
+      const by = inv * inv * (yCord - 10) + 2 * inv * u * (yCord + 16) + u * u * (yCord - 6) + 3;
+      const bulbOn = litRatio > (i * 0.16);
+      const tw = 0.76 + 0.24 * Math.sin(clock * 5.2 + i * 1.3);
+      if (bulbOn) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(bx, by, 1, bx, by, 16 * tw);
+        g.addColorStop(0, colors[i]);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(bx, by, 16 * tw, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = bulbOn ? colors[i] : '#334155';
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      if (bulbOn) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(bx - 1.3, by - 1.3, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Helper: renders Max with elastic squash/stretch, head tilt, tail wag & optional antler! */
+  function drawAnimatedMax(maxImg, mx, footY, mh, {
+    rot = 0,
+    antler = false,
+    flipX = false,
+    spotlight = false,
+    wagSide = 1,
+  } = {}) {
+    if (!maxImg) return;
+    const iw = maxImg.naturalWidth || maxImg.width || 1;
+    const ih = maxImg.naturalHeight || maxImg.height || 1;
+    const aspect = iw / ih;
+    const breath = Math.sin(clock * 3.1 + 0.8) * 0.04;
+    const stretchY = 1 + breath + Math.min(0.14, maxState.hopY * 0.0055) - maxState.squash * 0.16;
+    const stretchX = 1 - breath * 0.65 - Math.min(0.09, maxState.hopY * 0.0035) + maxState.squash * 0.16;
+    const dh = mh * stretchY;
+    const dw = Math.min(mh * 1.22, mh * aspect) * stretchX;
+    const excited = maxState.excited > 0 || maxState.hopY > 6;
+    const drawY = footY - maxState.hopY;
+
+    if (spotlight) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pulse = 1 + Math.sin(clock * 6) * 0.1;
+      const sg = ctx.createRadialGradient(mx, drawY - mh * 0.5, 6, mx, drawY - mh * 0.5, mh * 0.82 * pulse);
+      sg.addColorStop(0, 'rgba(255, 232, 110, 0.72)');
+      sg.addColorStop(0.55, 'rgba(255, 198, 45, 0.28)');
+      sg.addColorStop(1, 'rgba(255, 198, 45, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(mx, drawY - mh * 0.5, mh * 0.82 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Wagging motion arcs beside Max's tail!
+    drawWagArcs(mx + wagSide * dw * 0.44, drawY - dh * 0.24, mh / 130, excited);
+
+    ctx.save();
+    ctx.translate(mx + maxState.impulseX, drawY);
+    ctx.rotate(rot);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.shadowColor = 'rgba(20, 7, 2, 0.48)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+    ctx.drawImage(maxImg, -dw / 2, -dh, dw, dh);
+
+    // Optional iconic crooked reindeer antler tied neatly on top of Max's fuzzy crown!
+    if (antler) {
+      const antImg = assets.get('prop_antler');
+      if (antImg) {
+        const antLag = Math.sin(clock * 4.4 - 0.55) * 0.1 + rot * 0.45;
+        const antSz = mh * 0.52;
+        ctx.save();
+        ctx.translate(0, -dh * 0.94);
+        ctx.rotate(-0.16 + antLag);
+        ctx.shadowBlur = 8;
+        ctx.drawImage(antImg, -antSz * 0.45, -antSz * 0.9, antSz, antSz);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    charZones.push({
+      x: mx - dw * 0.55, y: drawY - dh * 1.08, w: dw * 1.1, h: dh * 1.12,
+      kind: 'tapMax', cx: mx, cy: drawY - dh * 0.5,
+    });
+  }
+
+  /** Helper: computes progress ratio (0..1) of active puzzle so characters react as you solve! */
+  function getPuzzleProgress() {
+    if (!activePuzzle || !activePuzzle.state) return 0;
+    const pz = activePuzzle.state;
+    if (pz.family === 'pack' && pz.kind === 'match') return (pz.placed ? pz.placed.size : 0) / Math.max(1, pz.def.items.length);
+    if (pz.family === 'pack' && pz.kind === 'poly') return Object.keys(pz.placements || {}).length / Math.max(1, pz.def.pieces.length);
+    if (pz.family === 'slide' && pz.kind === 'tapCount') return (pz.collected ? pz.collected.size : 0) / Math.max(1, pz.def.targetCount || 3);
+    if (pz.family === 'slide' && pz.kind === 'sizeOrder') return (pz.collected ? pz.collected.size : 0) / Math.max(1, pz.def.sequence.length);
+    if (pz.family === 'slide' && pz.kind === 'iceSlide') {
+      const total = Math.max(1, (pz.def.targets || []).length);
+      let got = 0;
+      for (let i = 0; i < total; i++) if (pz.snap.targetMask & (1 << i)) got++;
+      return got / total;
+    }
+    if (pz.family === 'stockings' && pz.clueStatus) {
+      const ok = pz.clueStatus.filter(Boolean).length;
+      return ok / Math.max(1, pz.clueStatus.length);
+    }
+    return 0;
+  }
+
+  /** Draws the cozy room backdrop + grounded 2-layer animated Grinch & Max (unique in every room!). */
   function drawSceneAndCharacters(st) {
+    charZones = [];
     const grinchImg = assets.get(pickGrinchKey());
-    const maxImg = assets.get(maxState.excited > 0 ? 'max_jump' : 'max_sit');
+    const maxImg = assets.get(pickMaxKey());
+    const progress = getPuzzleProgress();
 
-    const breath = Math.sin(clock * 2.4) * 0.02;
+    // Rich elastic breathing + voice bounce + reaction jump + comic wobble!
+    const breath = Math.sin(clock * 2.7) * 0.042;
     const talkBounce = grinchState.speaking
-      ? Math.max(grinchState.voiceEnergy * 10, Math.abs(Math.sin(clock * 11.5)) * 4)
+      ? Math.max(grinchState.voiceEnergy * 14, Math.abs(Math.sin(clock * 11.5)) * 5.5)
       : 0;
-    const cheerHop = grinchState.cheerPulse > 0 ? Math.abs(Math.sin(clock * 10)) * 11 : 0;
-    const leanRot = grinchState.lookX * 0.04 + Math.sin(clock * 1.1) * 0.015;
-    const maxHop = maxState.excited > 0 ? Math.abs(Math.sin(clock * 12)) * 16 : Math.sin(clock * 2.8) * 2;
+    const cheerHop = grinchState.cheerPulse > 0 ? Math.abs(Math.sin(clock * 10.5)) * 13 : 0;
+    const comicShake = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 42) * 0.14 * (grinchState.shakeT / 0.55) : 0;
+    const comicShiftX = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 42) * 11 * (grinchState.shakeT / 0.55) : 0;
+    const baseSwayX = Math.sin(clock * 1.45) * 7 + grinchState.smoothLookX * 10 + grinchState.impulseX + comicShiftX;
+    const baseLeanRot = grinchState.smoothLookX * 0.095 + Math.sin(clock * 1.65) * 0.055 + grinchState.impulseRot + comicShake;
+    const gStretchY = 1 + breath + Math.min(0.11, grinchState.hopY * 0.0045) - grinchState.squash * 0.13 + (talkBounce * 0.004);
+    const gStretchX = 1 - breath * 0.58 - Math.min(0.07, grinchState.hopY * 0.003) + grinchState.squash * 0.13;
 
-    const px = grinchState.lookX * -5;
+    const maxTilt = Math.sin(clock * 2.15 + 0.4) * 0.085 - grinchState.smoothLookX * 0.075
+      + (maxState.excited > 0 ? Math.sin(clock * 14) * 0.1 : 0);
+
+    const px = grinchState.smoothLookX * -6;
     const isVista = sceneMode === 'menu' || sceneMode === 'prologue' || sceneMode === 'epilogue';
+
+    // Helper to draw Grinch anchored cleanly at waist/feet with full elastic animation & hitbox
+    const drawGrinchAt = (gx, baseY, charH, { extraRot = 0, extraY = 0, flipX = false, shadowBlur = 18 } = {}) => {
+      if (!grinchImg) return { dw: 0, dh: 0, x: gx, y: baseY };
+      const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
+      const dh = charH * gStretchY;
+      const dw = charH * aspect * gStretchX;
+      const drawY = baseY - talkBounce - cheerHop - grinchState.hopY + extraY;
+      ctx.save();
+      ctx.translate(gx, drawY);
+      ctx.rotate(baseLeanRot + extraRot);
+      if (flipX) ctx.scale(-1, 1);
+      ctx.shadowColor = 'rgba(20, 6, 2, 0.52)';
+      ctx.shadowBlur = shadowBlur;
+      ctx.drawImage(grinchImg, -dw / 2, -dh, dw, dh);
+      ctx.restore();
+      charZones.push({
+        x: gx - dw * 0.48, y: drawY - dh * 0.98, w: dw * 0.96, h: dh * 0.95,
+        kind: 'tapGrinch', cx: gx, cy: drawY - dh * 0.5,
+      });
+      return { dw, dh, x: gx, y: drawY };
+    };
 
     // ---------------- 1. MOUNT CRUMPIT VISTA (Menu, Prologue, Epilogue) ----------------
     if (isVista) {
@@ -323,8 +575,8 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
 
       const heroH = st.portrait ? Math.min(260, H * 0.31) : Math.min(245, H * 0.56);
       const hillY = st.portrait ? H * 0.515 : H * 0.64;
-      const gx = W * 0.5 - heroH * 0.22;
-      const mx = W * 0.5 + heroH * 0.44;
+      const gx = W * 0.5 - heroH * 0.22 + baseSwayX * 0.55;
+      const mx = W * 0.5 + heroH * 0.44 + Math.sin(clock * 1.4) * 4;
 
       // Epilogue glowing heart sunbeams behind the Grinch
       if (grinchState.heartSize > 0) {
@@ -343,22 +595,9 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
         ctx.restore();
       }
 
-      // Draw Grinch rising behind the curved snow drift
-      if (grinchImg) {
-        const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
-        const dh = heroH * (1 + breath);
-        const dw = dh * aspect * (1 - breath * 0.4);
-        ctx.save();
-        ctx.translate(gx, hillY + 26 - talkBounce - cheerHop);
-        ctx.rotate(leanRot);
-        ctx.shadowColor = 'rgba(10, 22, 42, 0.45)';
-        ctx.shadowBlur = 20;
-        ctx.drawImage(grinchImg, -dw / 2, -dh, dw, dh);
-        ctx.restore();
-      }
+      drawGrinchAt(gx, hillY + 26, heroH, { shadowBlur: 20 });
 
       // Foreground painterly twilight snowbank ridge overlapping Grinch's lower waist seamlessly!
-      // (Pure snow hill gradient + moonlit ridge shimmer — zero duplicated village houses!)
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(-4, H + 4);
@@ -376,7 +615,6 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       ctx.fillStyle = driftG;
       ctx.fill();
 
-      // Subtle moonlit frost rim highlight along the curved crest
       ctx.beginPath();
       ctx.moveTo(-4, hillY + 14);
       ctx.quadraticCurveTo(W * 0.28, hillY - 26, W * 0.58, hillY + 2);
@@ -386,14 +624,13 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       ctx.stroke();
       ctx.restore();
 
-      // Max sits SOLIDLY on top of the snow hill with a soft feathered blue snow shadow!
-      if (maxImg) {
-        const mh = heroH * 0.62;
-        drawSoftShadow(mx, hillY + 4, mh * 0.52, mh * 0.14, '24, 52, 88', 0.45);
-        drawSpriteFit(ctx, maxImg, mx, hillY - mh * 0.43 - maxHop, mh * 1.15, mh, {
-          rot: maxState.excited > 0 ? Math.sin(clock * 14) * 0.08 : 0,
-        });
-      }
+      // Max sits & hops playfully on top of the snow hill!
+      const mh = heroH * 0.62;
+      drawSoftShadow(mx, hillY + 4, mh * 0.52, mh * 0.14, '24, 52, 88', 0.45);
+      drawAnimatedMax(maxImg, mx, hillY + 2, mh, {
+        rot: maxTilt,
+        antler: sceneMode === 'prologue',
+      });
 
       // Radiant expanding golden love rings in Epilogue
       if (grinchState.heartSize > 0) {
@@ -415,57 +652,54 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       return;
     }
 
-    // ---------------- 2. FOCAL CHRISTMAS TREE ROOM (Cap 3) ----------------
+    // ---------------- 2. FOCAL CHRISTMAS TREE ROOM (Cap 3: Fairy-Light Tangle + Rolling Bauble!) ----------------
     if (sceneMode === 'tree') {
       const bg = assets.get('bg_tree');
       if (bg) drawCoverImage(ctx, bg, px - 6, -4, W + 12, H + 8, 0.5);
       else { ctx.fillStyle = '#2d0f12'; ctx.fillRect(0, 0, W, H); }
       drawParlorGlowAndBokeh(st, false);
 
-      // Ground BOTH characters solidly ON the wooden floor beside the lower Christmas tree!
       const floorY = st.portrait ? H - st.bottomReserve - 4 : H - 72;
       const charH = st.portrait ? Math.min(156, H * 0.185) : Math.min(185, H * 0.44);
-      const gx = st.portrait ? W * 0.17 : W * 0.14;
-      const mx = st.portrait ? W * 0.84 : W * 0.86;
+      const peekBob = Math.sin(clock * 2.2) * 8; // Grinch ducks down & peeks up playfully behind gifts!
+      const gx = (st.portrait ? W * 0.17 : W * 0.14) + baseSwayX * 0.35;
+      const mx = (st.portrait ? W * 0.84 : W * 0.86) + Math.sin(clock * 1.9) * 5;
 
-      // Soft feathered floor contact shadows
-      drawSoftShadow(gx, floorY + 2, charH * 0.56, 15, '22, 8, 2', 0.52);
-      drawSoftShadow(mx, floorY + 2, charH * 0.38, 12, '22, 8, 2', 0.48);
+      drawSoftShadow(gx, floorY + 2, charH * 0.58, 15, '22, 8, 2', 0.52);
+      drawSoftShadow(mx, floorY + 2, charH * 0.42, 12, '22, 8, 2', 0.48);
 
-      // Grinch peeks mischievously from BEHIND a festive pile of wrapped presents beside the tree!
-      if (grinchImg) {
-        const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
-        const dh = charH * (1 + breath);
-        const dw = dh * aspect;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, 0, W, floorY - 8);
-        ctx.clip();
-        ctx.translate(gx, floorY + 8 - talkBounce - cheerHop);
-        ctx.rotate(leanRot + 0.05);
-        ctx.shadowColor = 'rgba(18, 6, 2, 0.52)';
-        ctx.shadowBlur = 14;
-        ctx.drawImage(grinchImg, -dw / 2, -dh, dw, dh);
-        ctx.restore();
-      }
+      // Grinch peeks from behind wrapped gifts, tangled in a LIVE synchronized fairy-light cord!
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, floorY - 8);
+      ctx.clip();
+      const gBox = drawGrinchAt(gx, floorY + 12 + peekBob, charH, { extraRot: 0.05, shadowBlur: 14 });
+      ctx.restore();
+
       // Foreground wrapped CGI gifts sitting firmly on the floor concealing Grinch's lower waist!
       const giftSz = charH * 0.44;
       drawSpriteFit(ctx, assets.get('prop_gift_green'), gx - giftSz * 0.58, floorY - giftSz * 0.36, giftSz * 0.92, giftSz * 0.92, { rot: -0.08 });
       drawSpriteFit(ctx, assets.get('prop_gift_red'), gx + giftSz * 0.24, floorY - giftSz * 0.34, giftSz * 1.02, giftSz * 1.02, { rot: 0.06 });
+      // Draw synchronized glowing fairy lights brightly across Grinch's shoulders & ears!
+      if (gBox.dw > 0) drawGrinchFairyLights(gBox.x, gBox.y, gBox.dw, gBox.dh);
 
-      if (maxImg) {
-        const mh = charH * 0.72;
-        drawSpriteFit(ctx, maxImg, mx, floorY - mh * 0.45 - maxHop, mh * 1.1, mh);
-      }
+      // Max playfully batting a shiny red CGI bauble rolling & bouncing at his paws!
+      const mh = charH * 0.72;
+      const ballPhase = Math.sin(clock * 2.3);
+      const ballX = mx - mh * 0.46 + ballPhase * 16;
+      const ballHop = Math.abs(Math.sin(clock * 4.6)) * 10;
+      const ballY = floorY - 16 - ballHop;
+      drawAnimatedMax(maxImg, mx, floorY + 2, mh, { rot: maxTilt - ballPhase * 0.07, wagSide: 1 });
+      drawSoftShadow(ballX, floorY + 2, 16, 5, '20, 6, 2', 0.36);
+      drawSpriteFit(ctx, assets.get('prop_bauble'), ballX, ballY, 34, 34, { rot: ballPhase * 1.4 });
       return;
     }
 
-    // ---------------- 3. FIREPLACE MANTEL ROOM (Cap 4) ----------------
+    // ---------------- 3. FIREPLACE MANTEL ROOM (Cap 4: Tiptoeing Patrol + Candy Cane + Embers!) ----------------
     if (sceneMode === 'fireplace') {
       const bg = assets.get('bg_fireplace');
       const mantelScreenY = st.portrait ? H * 0.425 : H * 0.42;
 
-      // Layer 1: Upper brick wall, festive wreath & candles (above mantel shelf!)
       if (bg) {
         drawSliceCover(bg, 0, FIREPLACE_MANTEL_SRC, px - 6, 0, W + 12, mantelScreenY + 4);
       } else {
@@ -473,42 +707,59 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
         ctx.fillRect(0, 0, W, mantelScreenY);
       }
 
-      // Layer 2: Grinch & Max PEEKING PHYSICALLY BEHIND THE CARVED OAK MANTEL SHELF!
-      const charH = st.portrait ? Math.min(182, mantelScreenY - st.topBar + 26) : Math.min(160, mantelScreenY - 12);
-      const gx = st.portrait ? W * 0.24 : W * 0.16;
-      const mx = st.portrait ? W * 0.78 : W * 0.84;
+      // Compute Grinch's sneaky tiptoe patrol target along the mantel (tracks selected stocking!)
+      let targetPatrol = st.portrait
+        ? 0.24 + Math.sin(clock * 0.65) * 0.1
+        : 0.16 + Math.sin(clock * 0.65) * 0.06;
+      if (activePuzzle && activePuzzle.state && activePuzzle.state.family === 'stockings') {
+        const pz = activePuzzle.state;
+        const sel = pz.selectedHook ?? pz.selectedIdx;
+        if (sel !== null && sel !== undefined && sel >= 0) {
+          const n = pz.order ? pz.order.length : 4;
+          targetPatrol = Math.max(0.18, Math.min(0.56, 0.16 + ((sel + 0.5) / n) * 0.52));
+        }
+      }
+      grinchState.patrolX += (targetPatrol - grinchState.patrolX) * 0.06;
+      const tiptoeBob = Math.abs(Math.sin(clock * 4.2)) * -7;
 
-      if (grinchImg) {
-        const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
-        const dh = charH * (1 + breath);
-        const dw = dh * aspect;
-        ctx.save();
-        ctx.translate(gx, mantelScreenY + 26 - talkBounce - cheerHop);
-        ctx.rotate(leanRot);
-        ctx.shadowColor = 'rgba(20, 6, 2, 0.55)';
-        ctx.shadowBlur = 16;
-        ctx.drawImage(grinchImg, -dw / 2, -dh, dw, dh);
-        ctx.restore();
+      const charH = st.portrait ? Math.min(182, mantelScreenY - st.topBar + 26) : Math.min(160, mantelScreenY - 12);
+      const gx = W * grinchState.patrolX + comicShiftX * 0.6;
+      const mx = W * (st.portrait ? 0.8 : 0.85) + Math.sin(clock * 1.5) * 4;
+
+      const gBox = drawGrinchAt(gx, mantelScreenY + 26, charH, { extraY: tiptoeBob, shadowBlur: 16 });
+
+      // Swinging peppermint candy cane carried sneakily by Grinch above the mantel!
+      if (gBox.dw > 0) {
+        drawSpriteFit(
+          ctx,
+          assets.get('prop_cane'),
+          gBox.x + gBox.dw * 0.42,
+          gBox.y - gBox.dh * 0.36,
+          charH * 0.36,
+          charH * 0.36,
+          { rot: 0.25 + Math.sin(clock * 3.1) * 0.22 }
+        );
       }
-      if (maxImg) {
-        const mh = charH * 0.66;
-        drawSpriteFit(ctx, maxImg, mx, mantelScreenY - mh * 0.36 - maxHop, mh * 1.1, mh);
-      }
+
+      // Cozy Max warming by the fire, tilting curiously toward the selected stocking!
+      const mh = charH * 0.66;
+      drawAnimatedMax(maxImg, mx, mantelScreenY + 14, mh, { rot: maxTilt, wagSide: 1 });
 
       // Layer 3: Carved wooden mantel beam, brick hearth & roaring fire OVER their waists!
       if (bg) {
         drawSliceCover(bg, FIREPLACE_MANTEL_SRC, 1, px - 6, mantelScreenY, W + 12, H - mantelScreenY + 4);
       }
+      // Rising golden fireplace embers dancing above the warm hearth!
+      drawSteamWisps(W * 0.5, H * 0.72, 4, '255, 196, 82');
       drawParlorGlowAndBokeh(st, true);
       return;
     }
 
-    // ---------------- 4. COZY PARLOR TABLETOP ROOMS (Caps 1, 2, 5, 6) ----------------
-    // TRUE 2-LAYER COMPOSITING: Grinch & Max lean PHYSICALLY behind the real oak tabletop (ZERO floating!)
+    // ---------------- 4. COZY PARLOR TABLETOP ROOMS (Caps 1, 2, 5, 6 — EACH UNIQUE!) ----------------
     const bg = assets.get('bg_parlor');
     const tableY = st.tableY;
 
-    // Layer 1: Upper crimson golden-swirl parlor (snowy window, polka-dot curtains, tree, velvet sack)
+    // Layer 1: Upper crimson golden-swirl parlor
     if (bg) {
       drawSliceCover(bg, 0, PARLOR_TABLE_SRC, px - 6, 0, W + 12, tableY + 3);
     } else {
@@ -516,29 +767,123 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       ctx.fillRect(0, 0, W, tableY);
     }
 
-    // Layer 2: Grinch & Max leaning playfully behind the real wooden table edge!
     const charH = st.portrait
       ? Math.min(248, tableY - st.topBar + 42)
       : Math.min(168, tableY - st.topBar + 34);
-    const gx = st.portrait ? W * 0.35 : W * 0.15;
-    const mx = st.portrait ? W * 0.74 : W * 0.85;
+    const mh = charH * 0.66;
 
-    if (grinchImg) {
-      const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
-      const dh = charH * (1 + breath);
-      const dw = dh * aspect * (1 - breath * 0.4);
-      ctx.save();
-      // Tuck Grinch's lower waist cleanly BELOW tableY so Layer 3 wooden table occludes it seamlessly!
-      ctx.translate(gx, tableY + (st.portrait ? 34 : 24) - talkBounce - cheerHop);
-      ctx.rotate(leanRot);
-      ctx.shadowColor = 'rgba(20, 6, 2, 0.55)';
-      ctx.shadowBlur = 18;
-      ctx.drawImage(grinchImg, -dw / 2, -dh, dw, dh);
-      ctx.restore();
+    // Subtle room-by-room staging choreography so every parlor room feels distinct & alive!
+    let gx = (st.portrait ? W * 0.35 : W * 0.15) + baseSwayX;
+    let mx = (st.portrait ? W * 0.74 : W * 0.85) + Math.sin(clock * 1.7) * 5;
+    let gExtraRot = 0;
+    let gExtraY = 0;
+    let gFlip = false;
+    let maxAntler = false;
+    let maxSpotlight = false;
+    let maxFlip = false;
+
+    if (sceneMode === 'cave') {
+      // Room 1 (Sleigh Prep): mischievous periodic peek + swinging golden lantern + Reindeer-Antler Max!
+      gExtraY = Math.sin(clock * 1.9) * 6;
+      maxAntler = true;
+    } else if (sceneMode === 'kitchen') {
+      // Room 2 (Cookie Kitchen): Grinch holds & happily sways his iced gingerbread cookie; Max sniffs eagerly!
+      gExtraRot = Math.sin(clock * 2.8) * 0.07;
+      gExtraY = Math.abs(Math.sin(clock * 2.8)) * -5;
+      maxFlip = st.portrait; // Max looks eagerly inward toward Grinch's cookie!
+    } else if (sceneMode === 'presents') {
+      // Room 5 (Present Sack): Mirrored dynamic staging — Max juggling star on LEFT, Grinch heaving gift stack on RIGHT!
+      const heave = Math.sin(clock * (2.4 + progress * 1.8));
+      gx = (st.portrait ? W * 0.66 : W * 0.84) + baseSwayX * 0.8 + heave * (6 + progress * 7);
+      mx = (st.portrait ? W * 0.24 : W * 0.15) + Math.sin(clock * 1.8) * 5;
+      gFlip = true;
+      maxFlip = true;
+      gExtraRot = heave * (0.06 + progress * 0.05);
+      gExtraY = Math.abs(heave) * 5;
+    } else if (sceneMode === 'banquet') {
+      // Room 6 (Grand Feast): Joyful Grinch celebrating + Antler Max dancing + Active Actor spotlight!
+      gExtraY = Math.abs(Math.sin(clock * 3.8)) * -8;
+      gExtraRot = Math.sin(clock * 3.0) * 0.065;
+      maxAntler = true;
+      if (activePuzzle && activePuzzle.state && activePuzzle.state.activeActor === 'max') {
+        maxSpotlight = true;
+      }
     }
-    if (maxImg) {
-      const mh = charH * 0.66;
-      drawSpriteFit(ctx, maxImg, mx, tableY - mh * 0.32 - maxHop, mh * 1.1, mh);
+
+    // Room 5: Live-growing stack of wrapped CGI gifts peeking BEHIND/BESIDE Grinch as pieces pack in!
+    if (sceneMode === 'presents') {
+      const pileProps = ['prop_gift_red', 'prop_gift_green', 'prop_gift_crystal', 'prop_bauble'];
+      const visibleCount = Math.max(3, Math.min(4, 3 + Math.floor(progress * 2)));
+      for (let i = 0; i < visibleCount; i++) {
+        const pxGift = gx + charH * 0.34 - (i % 2) * 32;
+        const pyGift = tableY - 12 - Math.floor(i / 2) * 34 + Math.sin(clock * 2.6 + i) * 3;
+        drawSpriteFit(ctx, assets.get(pileProps[i]), pxGift, pyGift, 48, 48, { rot: (i - 1.5) * 0.14 });
+      }
+    }
+
+    // Draw Grinch (Layer 2)
+    const gBox = drawGrinchAt(gx, tableY + (st.portrait ? 34 : 24), charH, {
+      extraRot: gExtraRot,
+      extraY: gExtraY,
+      flipX: gFlip,
+      shadowBlur: 18,
+    });
+
+    // Room-specific animated prop beside Grinch!
+    if (sceneMode === 'cave' && gBox.dw > 0) {
+      // Swinging glowing brass lantern + floating sneaky musical notes!
+      const lx = gBox.x - gBox.dw * 0.46;
+      const ly = gBox.y - gBox.dh * 0.34 + Math.sin(clock * 2.5) * 4;
+      const lRot = Math.sin(clock * 2.5) * 0.22;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 42);
+      lg.addColorStop(0, 'rgba(255, 224, 110, 0.58)');
+      lg.addColorStop(1, 'rgba(255, 190, 45, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      drawSpriteFit(ctx, assets.get('prop_lantern'), lx, ly, 48, 48, { rot: lRot });
+      drawSneakyNotes(gBox.x + gBox.dw * 0.34, gBox.y - gBox.dh * 0.72);
+    } else if (sceneMode === 'kitchen' && gBox.dw > 0) {
+      // Rising warm bakery cookie steam wisps!
+      drawSteamWisps(gBox.x - gBox.dw * 0.32, gBox.y - gBox.dh * 0.44, 3, '255, 245, 220');
+    } else if (sceneMode === 'banquet' && gBox.dw > 0) {
+      // Savory feast aroma wisps + floating mini roast/cupcake beside joyful Grinch!
+      drawSteamWisps(gBox.x, gBox.y - gBox.dh * 0.25, 3, '255, 232, 165');
+      drawSpriteFit(
+        ctx,
+        assets.get('prop_cupcake'),
+        gBox.x - gBox.dw * 0.45,
+        tableY - 22 + Math.sin(clock * 3.4) * 5,
+        44,
+        44,
+        { rot: Math.sin(clock * 2.2) * 0.14 }
+      );
+    }
+
+    // Draw Max (Layer 2) with room-specific sniff / antler / juggling star animation!
+    const sniffNod = sceneMode === 'kitchen' ? Math.sin(clock * 7.5) * 0.065 : 0;
+    const maxBaseY = tableY + 18 + (sceneMode === 'kitchen' ? Math.sin(clock * 3.8) * 3 : 0);
+    drawAnimatedMax(maxImg, mx, maxBaseY, mh, {
+      rot: maxTilt + sniffNod,
+      antler: maxAntler,
+      flipX: maxFlip,
+      spotlight: maxSpotlight,
+      wagSide: maxFlip ? -1 : 1,
+    });
+
+    if (sceneMode === 'presents') {
+      // Max playfully bounces a sparkling golden Christmas star above his paws!
+      const starBob = Math.abs(Math.sin(clock * 4.0)) * 18;
+      drawSpriteFit(ctx, assets.get('prop_star'), mx - mh * 0.36, tableY - 24 - starBob, 40, 40, {
+        rot: clock * 1.4,
+      });
+    } else if (sceneMode === 'kitchen') {
+      // Cute floating warm scent sparkle heading to Max's sniffing nose!
+      drawSteamWisps(mx - mh * 0.26, tableY - mh * 0.48, 2, '255, 225, 175');
     }
 
     // Layer 3: Real lacquered oak wooden tabletop from bg_parlor composited OVER their lower waist!
@@ -761,9 +1106,19 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
 
   function pickGrinchKey() {
     if (grinchState.heartSize > 0 || grinchState.mood === 'heartGrown') return 'grinch_heart';
-    if (grinchState.holdingCookie) return 'grinch_cookie';
-    if (grinchState.mood === 'happy' || grinchState.cheerPulse > 0) return 'grinch_happy';
+    if (grinchState.cheerPulse > 0.12 || grinchState.mood === 'happy') return 'grinch_happy';
+    if (sceneMode === 'kitchen' || grinchState.holdingCookie) return 'grinch_cookie';
+    if (sceneMode === 'banquet') return 'grinch_happy';
     return 'grinch_scheming';
+  }
+
+  function pickMaxKey() {
+    if (sceneMode === 'epilogue') return 'max_jump';
+    if (maxState.excited > 0 || maxState.hopY > 8) return 'max_jump';
+    if (sceneMode === 'banquet' && activePuzzle && activePuzzle.state && activePuzzle.state.activeActor === 'max') {
+      return 'max_jump';
+    }
+    return 'max_sit';
   }
 
   /** Draws an ornate carved curved wooden Sleigh Tray (Cap 1 Kids — direct homage to approved Print 2!). */
@@ -1726,9 +2081,14 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
   // =========================================================================
 
   function hitAt(x, y) {
-    // Search top-down (reverse order) so pieces drawn above cells take priority!
+    // Search gameplay pieces top-down first so puzzles always win tap priority!
     for (let i = hitZones.length - 1; i >= 0; i--) {
       const z = hitZones[i];
+      if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) return z;
+    }
+    // Fall back to tapping Grinch or Max directly for playful reactions!
+    for (let i = charZones.length - 1; i >= 0; i--) {
+      const z = charZones[i];
       if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) return z;
     }
     return null;
@@ -1826,8 +2186,50 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
 
   function renderFrame(dt) {
     clock += dt;
+
+    // Smooth pointer tracking + elastic spring physics for Grinch & Max!
+    const follow = Math.min(1, dt * 7);
+    grinchState.smoothLookX += (grinchState.lookX - grinchState.smoothLookX) * follow;
+    grinchState.smoothLookY += (grinchState.lookY - grinchState.smoothLookY) * follow;
+
     if (grinchState.cheerPulse > 0) grinchState.cheerPulse = Math.max(0, grinchState.cheerPulse - dt);
+    if (grinchState.shakeT > 0) grinchState.shakeT = Math.max(0, grinchState.shakeT - dt);
+    grinchState.impulseX *= Math.pow(0.06, dt);
+    grinchState.impulseRot *= Math.pow(0.06, dt);
+    grinchState.squash *= Math.pow(0.02, dt);
+
+    // Parabolic Grinch jump physics
+    if (grinchState.hopY > 0 || grinchState.hopVy !== 0) {
+      grinchState.hopY += grinchState.hopVy * dt;
+      grinchState.hopVy -= 920 * dt;
+      if (grinchState.hopY <= 0) {
+        grinchState.hopY = 0;
+        grinchState.hopVy = 0;
+        grinchState.squash = 0.72;
+      }
+    }
+
+    // Parabolic Max jump physics + charming periodic idle puppy micro-hops!
     if (maxState.excited > 0) maxState.excited = Math.max(0, maxState.excited - dt);
+    maxState.impulseX *= Math.pow(0.06, dt);
+    maxState.squash *= Math.pow(0.02, dt);
+
+    maxState.idleHopTimer -= dt;
+    if (maxState.idleHopTimer <= 0 && maxState.hopY === 0) {
+      maxState.hopVy = sceneMode === 'banquet' ? 245 : 185;
+      maxState.squash = 0.45;
+      maxState.idleHopTimer = (sceneMode === 'banquet' ? 1.8 : 2.9) + Math.random() * 1.5;
+    }
+    if (maxState.hopY > 0 || maxState.hopVy !== 0) {
+      maxState.hopY += maxState.hopVy * dt;
+      maxState.hopVy -= 980 * dt;
+      if (maxState.hopY <= 0) {
+        maxState.hopY = 0;
+        maxState.hopVy = 0;
+        maxState.squash = 0.8;
+      }
+    }
+
     if (sackPulse > 0) sackPulse = Math.max(0, sackPulse - dt * 2.6);
 
     for (const [k, w] of wobbles.entries()) {
@@ -1876,11 +2278,37 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     cancelAnimationFrame(rafId);
   }
 
-  // ---- Compatible Facade API for main.js
+  // ---- Compatible Facade API for main.js (with living reaction impulses!)
   const grinch = {
     setMood(m, boost = 0) {
       grinchState.mood = m;
-      if (boost > 0) grinchState.cheerPulse = boost;
+      if (boost > 0) {
+        grinchState.cheerPulse = Math.max(grinchState.cheerPulse, boost);
+        if (m === 'happy' || m === 'cheer') {
+          grinchState.hopVy = Math.max(grinchState.hopVy, 220);
+        }
+      }
+      if (m === 'giggle' || m === 'nudge') {
+        grinchState.shakeT = 0.55;
+        grinchState.squash = 0.65;
+      }
+    },
+    react(kind, payload = null) {
+      if (kind === 'cheer' || kind === 'tap') {
+        grinchState.cheerPulse = Math.max(grinchState.cheerPulse, 1.05);
+        grinchState.hopVy = 265;
+        grinchState.squash = 0.55;
+      } else if (kind === 'nudge') {
+        grinchState.shakeT = 0.55;
+        grinchState.squash = 0.7;
+      } else if (kind === 'slide') {
+        const dx = payload === 'right' ? 1 : payload === 'left' ? -1 : 0;
+        const dy = payload === 'up' ? 1 : 0;
+        grinchState.impulseX = dx * 22;
+        grinchState.impulseRot = dx * 0.16;
+        if (dy) grinchState.hopVy = 165;
+        maxState.impulseX = dx * 16;
+      }
     },
     setSpeaking(flag) { grinchState.speaking = !!flag; },
     setVoiceEnergy(v) { grinchState.voiceEnergy = Math.max(0, Math.min(1, v || 0)); },
@@ -1890,7 +2318,11 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
   };
 
   const max = {
-    bounce(dur = 1.4) { maxState.excited = Math.max(maxState.excited, dur); },
+    bounce(dur = 1.4) {
+      maxState.excited = Math.max(maxState.excited, dur);
+      maxState.hopVy = Math.max(maxState.hopVy, 260);
+      maxState.squash = 0.6;
+    },
   };
 
   const room = {
