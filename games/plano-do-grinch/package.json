@@ -1,0 +1,16 @@
+{
+  "name": "plano-do-grinch",
+  "version": "1.0.0",
+  "description": "A 3D holiday storybook puzzle adventure inspired by the Grinch, narrated in bilingual rhymes for ages 3–4, 10, and adults.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/logic.test.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "slopkit": "*",
+    "three": "^0.185.1"
+  }
+}

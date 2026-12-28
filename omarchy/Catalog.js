@@ -138,6 +138,19 @@ var GAMES = [
     }
   },
   {
+    "slug": "plano-do-grinch",
+    "emoji": "🎄",
+    "offline": true,
+    "name": {
+      "en": "The Grinch's Grand Plan",
+      "pt": "O Grande Plano do Grinch"
+    },
+    "blurb": {
+      "en": "Sneak through six whimsical 3D rooms in rhyming verse with puzzles tailored for ages 3–4, 10, and adults.",
+      "pt": "Atravesse seis salas 3D em versos rimados com puzzles criados para 3–4 anos, 10 anos e adultos."
+    }
+  },
+  {
     "slug": "ultima-colheita",
     "emoji": "🧟",
     "offline": true,
