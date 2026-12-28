@@ -1536,21 +1536,21 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     });
   }
 
-  // ---- 2B. Cap 6 Kids: Size Seriation (Small -> Medium -> Big) + Giant Golden Star
+  // ---- 2B. Cap 6 Kids: Size Seriation (Small -> Medium -> GIANT) + Golden Star
   function drawSizeOrder(st, pz) {
-    const areaTop = st.portrait ? H * 0.43 : st.topBar + 18;
+    const areaTop = st.portrait ? H * 0.42 : st.topBar + 16;
     const areaBot = H - st.bottomReserve;
     const cx = W * 0.5;
     const cy = (areaTop + areaBot) * 0.5;
-    const rw = Math.min(W - 36, 368);
-    const rh = Math.min(areaBot - areaTop - 16, 255);
+    const rw = Math.min(W - 28, st.portrait ? 364 : 440);
+    const rh = Math.min(areaBot - areaTop - 12, st.portrait ? 268 : 265);
 
     drawWoodBoardFrame(cx - rw / 2, cy - rh / 2, rw, rh, { theme: 'sack' });
 
     // Glowing Giant Golden Star waiting in upper center!
     const sx = cx;
-    const sy = cy - rh * 0.24 + Math.sin(clock * 3) * 4;
-    const starSize = pz.starUnlocked ? 106 : 68;
+    const sy = cy - rh * 0.27 + Math.sin(clock * 3) * 4;
+    const starSize = pz.starUnlocked ? 104 : 64;
     if (pz.starUnlocked || (activeHint && activeHint.itemId === 'star')) {
       drawHintRing(sx, sy, starSize * 0.62);
     }
@@ -1563,20 +1563,48 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       kind: 'tapItem', id: 'star', cx: sx, cy: sy, imgKey: 'prop_star',
     });
 
-    // Three feast dishes lined clearly below by visual size (Small, Medium, Big — shuffled X positions!)
-    const posX = [-0.32, 0.32, 0.0];
-    const posY = [0.22, 0.22, 0.26];
+    // Subtle golden banquet shelf line so all 3 dishes sit on ONE shared baseline (Montessori comparison!)
+    const baseY = cy + rh * 0.4;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - rw * 0.45, baseY + 4);
+    ctx.lineTo(cx + rw * 0.45, baseY + 4);
+    ctx.stroke();
+    ctx.restore();
+
+    // Unmistakable visual size ladder (Tiny Cupcake -> Medium Pudding -> GIANT Turkey Platter!)
+    const k = rw / 364;
+    const layout = {
+      cupcake: { rx: -0.38, maxW: 44 * k,  maxH: 48 * k },
+      pudding: { rx:  0.34, maxW: 78 * k,  maxH: 82 * k },
+      roast:   { rx: -0.04, maxW: 158 * k, maxH: 118 * k },
+    };
+
     pz.def.sequence.forEach((seq, idx) => {
       if (pz.collected.has(seq.id)) return;
-      const dx = cx + posX[idx] * rw + getWobbleOffset(seq.id);
-      const dy = cy + posY[idx] * rh;
-      const sz = 62 * seq.scale;
+      const spec = layout[seq.id] || { rx: (idx - 1) * 0.32, maxW: 80 * k, maxH: 80 * k };
       const spKey = ITEM_SPRITE[seq.id] || 'prop_cupcake';
-      if (activeHint && activeHint.itemId === seq.id) drawHintRing(dx, dy, sz * 0.65);
-      drawSpriteFit(ctx, assets.get(spKey), dx, dy, sz, sz);
+      const img = assets.get(spKey);
+      const iw = img ? (img.naturalWidth || img.width || 1) : 1;
+      const ih = img ? (img.naturalHeight || img.height || 1) : 1;
+      const aspect = iw / ih;
+      let dw = spec.maxW;
+      let dh = dw / aspect;
+      if (dh > spec.maxH) {
+        dh = spec.maxH;
+        dw = dh * aspect;
+      }
+
+      const dx = cx + spec.rx * rw + getWobbleOffset(seq.id);
+      const dy = baseY - dh * 0.5;
+      drawSoftShadow(dx, baseY + 2, dw * 0.48, 8, '20, 6, 2', 0.42);
+      if (activeHint && activeHint.itemId === seq.id) drawHintRing(dx, dy, Math.max(dw, dh) * 0.62);
+      drawSpriteFit(ctx, img, dx, dy, dw, dh);
       hitZones.push({
-        x: dx - Math.max(46, sz * 0.72), y: dy - Math.max(46, sz * 0.72),
-        w: Math.max(92, sz * 1.44), h: Math.max(92, sz * 1.44),
+        x: dx - Math.max(44, dw * 0.6), y: dy - Math.max(44, dh * 0.6),
+        w: Math.max(88, dw * 1.2), h: Math.max(88, dh * 1.2),
         kind: 'tapItem', id: seq.id, cx: dx, cy: dy, imgKey: spKey,
       });
     });
