@@ -364,65 +364,6 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     ctx.restore();
   }
 
-  /** Helper: glowing animated multi-color fairy light strand draped over Grinch in Room 3! */
-  function drawGrinchFairyLights(gx, baseY, dw, dh) {
-    let litRatio = 1;
-    if (activePuzzle && activePuzzle.state && activePuzzle.state.family === 'lights') {
-      const pz = activePuzzle.state;
-      const total = Math.max(1, pz.def.bulbs.length);
-      let litCount = 0;
-      for (let i = 0; i < total; i++) {
-        const isLit = pz.def.kind === 'colorSort' ? !pz.off.has(i) : activePuzzle.isLit(i);
-        if (isLit) litCount++;
-      }
-      litRatio = litCount / total;
-    }
-
-    const yCord = baseY - dh * 0.56;
-    const x0 = gx - dw * 0.46;
-    const x1 = gx + dw * 0.46;
-    ctx.save();
-    ctx.strokeStyle = '#14532d';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(x0, yCord - 10);
-    ctx.quadraticCurveTo(gx, yCord + 16, x1, yCord - 6);
-    ctx.stroke();
-
-    const colors = ['#ff4b4b', '#ffd83b', '#38c7ff', '#32e66b', '#ff5eb8'];
-    for (let i = 0; i < 5; i++) {
-      const u = (i + 0.5) / 5;
-      const inv = 1 - u;
-      const bx = inv * inv * x0 + 2 * inv * u * gx + u * u * x1;
-      const by = inv * inv * (yCord - 10) + 2 * inv * u * (yCord + 16) + u * u * (yCord - 6) + 3;
-      const bulbOn = litRatio > (i * 0.16);
-      const tw = 0.76 + 0.24 * Math.sin(clock * 5.2 + i * 1.3);
-      if (bulbOn) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const g = ctx.createRadialGradient(bx, by, 1, bx, by, 16 * tw);
-        g.addColorStop(0, colors[i]);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(bx, by, 16 * tw, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-      ctx.fillStyle = bulbOn ? colors[i] : '#334155';
-      ctx.beginPath();
-      ctx.arc(bx, by, 4.8, 0, Math.PI * 2);
-      ctx.fill();
-      if (bulbOn) {
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(bx - 1.3, by - 1.3, 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
   /** Helper: renders Max with elastic squash/stretch, head tilt, tail wag & optional antler! */
   function drawAnimatedMax(maxImg, mx, footY, mh, {
     rot = 0,
@@ -671,20 +612,18 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       drawSoftShadow(gx, floorY + 2, charH * 0.58, 15, '22, 8, 2', 0.52);
       drawSoftShadow(mx, floorY + 2, charH * 0.42, 12, '22, 8, 2', 0.48);
 
-      // Grinch peeks from behind wrapped gifts, tangled in a LIVE synchronized fairy-light cord!
+      // Grinch peeks mischievously from behind the wrapped Christmas presents beside the tree!
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, W, floorY - 8);
       ctx.clip();
-      const gBox = drawGrinchAt(gx, floorY + 12 + peekBob, charH, { extraRot: 0.05, shadowBlur: 14 });
+      drawGrinchAt(gx, floorY + 12 + peekBob, charH, { extraRot: 0.05, shadowBlur: 14 });
       ctx.restore();
 
       // Foreground wrapped CGI gifts sitting firmly on the floor concealing Grinch's lower waist!
       const giftSz = charH * 0.44;
       drawSpriteFit(ctx, assets.get('prop_gift_green'), gx - giftSz * 0.58, floorY - giftSz * 0.36, giftSz * 0.92, giftSz * 0.92, { rot: -0.08 });
       drawSpriteFit(ctx, assets.get('prop_gift_red'), gx + giftSz * 0.24, floorY - giftSz * 0.34, giftSz * 1.02, giftSz * 1.02, { rot: 0.06 });
-      // Draw synchronized glowing fairy lights brightly across Grinch's shoulders & ears!
-      if (gBox.dw > 0) drawGrinchFairyLights(gBox.x, gBox.y, gBox.dw, gBox.dh);
 
       // Max playfully batting a shiny red CGI bauble rolling & bouncing at his paws!
       const mh = charH * 0.72;
