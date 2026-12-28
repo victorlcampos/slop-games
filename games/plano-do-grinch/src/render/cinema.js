@@ -136,6 +136,7 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     mood: 'scheming',
     speaking: false,
     voiceEnergy: 0,
+    smoothVoice: 0,
     holdingCookie: true,
     santaHat: false,
     heartSize: 0,
@@ -519,32 +520,33 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     const maxImg = assets.get(pickMaxKey());
     const progress = getPuzzleProgress();
 
-    // Rich elastic breathing + voice bounce + reaction jump + comic wobble!
-    const breath = Math.sin(clock * 2.7) * 0.042;
-    const talkBounce = grinchState.speaking
-      ? Math.max(grinchState.voiceEnergy * 14, Math.abs(Math.sin(clock * 11.5)) * 5.5)
+    // Silky film-grade breathing + smooth storytelling sway (ZERO rapid jackhammer bouncing!)
+    const breath = Math.sin(clock * 2.1) * 0.028;
+    const talkAmp = grinchState.smoothVoice;
+    const talkLift = talkAmp * 3.2; // subtle gentle lift on phrases, low-pass smoothed!
+    const talkTilt = grinchState.speaking
+      ? Math.sin(clock * 2.5) * 0.042 * (0.35 + talkAmp * 0.65)
       : 0;
-    const cheerHop = grinchState.cheerPulse > 0 ? Math.abs(Math.sin(clock * 10.5)) * 13 : 0;
-    const comicShake = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 42) * 0.14 * (grinchState.shakeT / 0.55) : 0;
-    const comicShiftX = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 42) * 11 * (grinchState.shakeT / 0.55) : 0;
-    const baseSwayX = Math.sin(clock * 1.45) * 7 + grinchState.smoothLookX * 10 + grinchState.impulseX + comicShiftX;
-    const baseLeanRot = grinchState.smoothLookX * 0.095 + Math.sin(clock * 1.65) * 0.055 + grinchState.impulseRot + comicShake;
-    const gStretchY = 1 + breath + Math.min(0.11, grinchState.hopY * 0.0045) - grinchState.squash * 0.13 + (talkBounce * 0.004);
-    const gStretchX = 1 - breath * 0.58 - Math.min(0.07, grinchState.hopY * 0.003) + grinchState.squash * 0.13;
+    const comicShake = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 26) * 0.1 * (grinchState.shakeT / 0.55) : 0;
+    const comicShiftX = grinchState.shakeT > 0 ? Math.sin(grinchState.shakeT * 26) * 8 * (grinchState.shakeT / 0.55) : 0;
+    const baseSwayX = Math.sin(clock * 1.15) * 6 + grinchState.smoothLookX * 9 + grinchState.impulseX + comicShiftX;
+    const baseLeanRot = grinchState.smoothLookX * 0.085 + Math.sin(clock * 1.35) * 0.042 + talkTilt + grinchState.impulseRot + comicShake;
+    const gStretchY = 1 + breath + talkAmp * 0.025 + Math.min(0.09, grinchState.hopY * 0.0038) - grinchState.squash * 0.11;
+    const gStretchX = 1 - breath * 0.55 - talkAmp * 0.012 - Math.min(0.06, grinchState.hopY * 0.0025) + grinchState.squash * 0.11;
 
-    const maxTilt = Math.sin(clock * 2.15 + 0.4) * 0.085 - grinchState.smoothLookX * 0.075
-      + (maxState.excited > 0 ? Math.sin(clock * 14) * 0.1 : 0);
+    const maxTilt = Math.sin(clock * 1.9 + 0.4) * 0.075 - grinchState.smoothLookX * 0.065
+      + (maxState.excited > 0 ? Math.sin(clock * 5.2) * 0.07 : 0);
 
     const px = grinchState.smoothLookX * -6;
     const isVista = sceneMode === 'menu' || sceneMode === 'prologue' || sceneMode === 'epilogue';
 
-    // Helper to draw Grinch anchored cleanly at waist/feet with full elastic animation & hitbox
+    // Helper to draw Grinch anchored cleanly at waist/feet with silky elastic animation & hitbox
     const drawGrinchAt = (gx, baseY, charH, { extraRot = 0, extraY = 0, flipX = false, shadowBlur = 18 } = {}) => {
       if (!grinchImg) return { dw: 0, dh: 0, x: gx, y: baseY };
       const aspect = grinchImg.naturalWidth / grinchImg.naturalHeight;
       const dh = charH * gStretchY;
       const dw = charH * aspect * gStretchX;
-      const drawY = baseY - talkBounce - cheerHop - grinchState.hopY + extraY;
+      const drawY = baseY - talkLift - grinchState.hopY + extraY;
       ctx.save();
       ctx.translate(gx, drawY);
       ctx.rotate(baseLeanRot + extraRot);
@@ -636,7 +638,7 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       if (grinchState.heartSize > 0) {
         const beat = 1 + Math.pow(Math.max(0, Math.sin(clock * (3.4 + grinchState.heartSize))), 6) * 0.2;
         const hx = gx + heroH * 0.05;
-        const hy = hillY - heroH * 0.18 - talkBounce;
+        const hy = hillY - heroH * 0.18 - talkLift;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         for (let ring = 1; ring <= grinchState.heartSize; ring++) {
@@ -721,7 +723,7 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
         }
       }
       grinchState.patrolX += (targetPatrol - grinchState.patrolX) * 0.06;
-      const tiptoeBob = Math.abs(Math.sin(clock * 4.2)) * -7;
+      const tiptoeBob = Math.sin(clock * 2.2) * 3.5;
 
       const charH = st.portrait ? Math.min(182, mantelScreenY - st.topBar + 26) : Math.min(160, mantelScreenY - 12);
       const gx = W * grinchState.patrolX + comicShiftX * 0.6;
@@ -789,22 +791,22 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
       maxAntler = true;
     } else if (sceneMode === 'kitchen') {
       // Room 2 (Cookie Kitchen): Grinch holds & happily sways his iced gingerbread cookie; Max sniffs eagerly!
-      gExtraRot = Math.sin(clock * 2.8) * 0.07;
-      gExtraY = Math.abs(Math.sin(clock * 2.8)) * -5;
+      gExtraRot = Math.sin(clock * 2.0) * 0.055;
+      gExtraY = Math.sin(clock * 2.0) * -3.5;
       maxFlip = st.portrait; // Max looks eagerly inward toward Grinch's cookie!
     } else if (sceneMode === 'presents') {
       // Room 5 (Present Sack): Mirrored dynamic staging — Max juggling star on LEFT, Grinch heaving gift stack on RIGHT!
-      const heave = Math.sin(clock * (2.4 + progress * 1.8));
-      gx = (st.portrait ? W * 0.66 : W * 0.84) + baseSwayX * 0.8 + heave * (6 + progress * 7);
-      mx = (st.portrait ? W * 0.24 : W * 0.15) + Math.sin(clock * 1.8) * 5;
+      const heave = Math.sin(clock * (1.8 + progress * 1.1));
+      gx = (st.portrait ? W * 0.66 : W * 0.84) + baseSwayX * 0.8 + heave * (5 + progress * 6);
+      mx = (st.portrait ? W * 0.24 : W * 0.15) + Math.sin(clock * 1.6) * 5;
       gFlip = true;
       maxFlip = true;
-      gExtraRot = heave * (0.06 + progress * 0.05);
-      gExtraY = Math.abs(heave) * 5;
+      gExtraRot = heave * (0.05 + progress * 0.04);
+      gExtraY = Math.sin(clock * 1.8) * 3.5;
     } else if (sceneMode === 'banquet') {
       // Room 6 (Grand Feast): Joyful Grinch celebrating + Antler Max dancing + Active Actor spotlight!
-      gExtraY = Math.abs(Math.sin(clock * 3.8)) * -8;
-      gExtraRot = Math.sin(clock * 3.0) * 0.065;
+      gExtraY = Math.sin(clock * 2.6) * -4.5;
+      gExtraRot = Math.sin(clock * 2.1) * 0.055;
       maxAntler = true;
       if (activePuzzle && activePuzzle.state && activePuzzle.state.activeActor === 'max') {
         maxSpotlight = true;
@@ -866,8 +868,8 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
     }
 
     // Draw Max (Layer 2) with room-specific sniff / antler / juggling star animation!
-    const sniffNod = sceneMode === 'kitchen' ? Math.sin(clock * 7.5) * 0.065 : 0;
-    const maxBaseY = tableY + 18 + (sceneMode === 'kitchen' ? Math.sin(clock * 3.8) * 3 : 0);
+    const sniffNod = sceneMode === 'kitchen' ? Math.sin(clock * 3.4) * 0.04 : 0;
+    const maxBaseY = tableY + 18 + (sceneMode === 'kitchen' ? Math.sin(clock * 2.4) * 2.5 : 0);
     drawAnimatedMax(maxImg, mx, maxBaseY, mh, {
       rot: maxTilt + sniffNod,
       antler: maxAntler,
@@ -2345,10 +2347,12 @@ export function createCinemaEngine(canvas, { onInteract = () => {}, onSwipe = ()
   function renderFrame(dt) {
     clock += dt;
 
-    // Smooth pointer tracking + elastic spring physics for Grinch & Max!
+    // Smooth pointer tracking + low-pass voice envelope + elastic spring physics for Grinch & Max!
     const follow = Math.min(1, dt * 7);
     grinchState.smoothLookX += (grinchState.lookX - grinchState.smoothLookX) * follow;
     grinchState.smoothLookY += (grinchState.lookY - grinchState.smoothLookY) * follow;
+    const voiceTarget = grinchState.speaking ? Math.max(0.25, grinchState.voiceEnergy) : 0;
+    grinchState.smoothVoice += (voiceTarget - grinchState.smoothVoice) * Math.min(1, dt * 5.5);
 
     if (grinchState.cheerPulse > 0) grinchState.cheerPulse = Math.max(0, grinchState.cheerPulse - dt);
     if (grinchState.shakeT > 0) grinchState.shakeT = Math.max(0, grinchState.shakeT - dt);
